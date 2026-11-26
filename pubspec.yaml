@@ -95,7 +95,7 @@ dependencies:
   fl_chart: ^1.0.0
   flex_seed_scheme: ^5.0.0
   flutter_displaymode: ^0.7.0
-  flutter_foreground_task: ^8.13.2
+  flutter_foreground_task: ^11.0.3
   flutter_html:
     git:
       url: https://github.com/bggRGjQaUbCoE/flutter_html.git

@@ -194,6 +194,7 @@ final class _FlutterForegroundAdapter implements DownloadForegroundAdapter {
         autoRunOnMyPackageReplaced: false,
         allowWakeLock: true,
         allowWifiLock: true,
+        allowAutoRestart: false,
       ),
     );
     _initialized = true;
@@ -210,6 +211,7 @@ final class _FlutterForegroundAdapter implements DownloadForegroundAdapter {
       await FlutterForegroundTask.startService(
         notificationTitle: title,
         notificationText: text,
+        notificationInitialRoute: '/',
         callback: _downloadTaskCallback,
       ),
     );
@@ -260,13 +262,11 @@ final class _DownloadTaskHandler extends TaskHandler {
   void onRepeatEvent(DateTime timestamp) {}
 
   @override
-  Future<void> onDestroy(DateTime timestamp) async {}
+  Future<void> onDestroy(DateTime timestamp, bool isTimeout) async {}
 
   @override
   void onNotificationButtonPressed(String id) {}
 
   @override
-  void onNotificationPressed() {
-    FlutterForegroundTask.launchApp();
-  }
+  void onNotificationPressed() {}
 }
