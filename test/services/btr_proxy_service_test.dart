@@ -14,6 +14,10 @@ void main() {
   var slowPassthrough = false;
 
   setUp(() async {
+    ignoreRanges = false;
+    wrongContentRange = false;
+    wrongLength = false;
+    slowPassthrough = false;
     source = Uint8List.fromList(List<int>.generate(2 * 1024 * 1024, (i) => i % 251));
     origin = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     origin.listen((request) async {
