@@ -194,12 +194,23 @@ final class BtrProxyService {
       if (generation != _generation) throw const BtrCancelledException();
       final end = (offset + concurrency).clamp(offset, pieces.length).toInt();
       final batch = pieces.sublist(offset, end);
-      final bytes = await _fetchBatch(
-        origin,
-        batch,
-        generation,
-        probe.totalLength,
-      );
+      final List<Uint8List> bytes;
+      try {
+        bytes = await _fetchBatch(
+          origin,
+          batch,
+          generation,
+          probe.totalLength,
+        );
+      } on BtrCancelledException {
+        rethrow;
+      } catch (_) {
+        if (!responsePrepared) {
+          await _passthrough(downstream, origin);
+          return;
+        }
+        rethrow;
+      }
       if (!responsePrepared) {
         prepareResponse();
         responsePrepared = true;

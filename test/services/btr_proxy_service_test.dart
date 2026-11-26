@@ -39,20 +39,21 @@ void main() {
         final match = RegExp(r'bytes=(\d+)-(\d+)').firstMatch(range)!;
         final start = int.parse(match.group(1)!);
         final end = int.parse(match.group(2)!).clamp(start, source.length - 1).toInt();
+        final isOriginalFallbackRange = start == 0 && end == 1500000;
         await Future<void>.delayed(const Duration(milliseconds: 100));
         request.response
           ..statusCode = HttpStatus.partialContent
           ..headers.set(
             HttpHeaders.contentRangeHeader,
-            wrongContentRange && end > start
+            wrongContentRange && end > start && !isOriginalFallbackRange
                 ? 'bytes ${start + 1}-$end/${source.length}'
                 : 'bytes $start-$end/${source.length}',
           )
-          ..contentLength = wrongLength && end > start
+          ..contentLength = wrongLength && end > start && !isOriginalFallbackRange
               ? end - start
               : end - start + 1
           ..add(
-            wrongLength && end > start
+            wrongLength && end > start && !isOriginalFallbackRange
                 ? source.sublist(start, end)
                 : source.sublist(start, end + 1),
           );
@@ -150,25 +151,43 @@ void main() {
     await guarded.stop();
   });
 
-  test('rejects a ranged response with the wrong Content-Range', () async {
+  test('falls back to an exact single Range after wrong Content-Range', () async {
     wrongContentRange = true;
     final url = proxy.proxyUrl('http://127.0.0.1:${origin.port}/media');
     final client = HttpClient();
     final request = await client.getUrl(Uri.parse(url));
     request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-1500000');
     final response = await request.close();
-    expect(response.statusCode, HttpStatus.badGateway);
+    final bytes = await response.fold<List<int>>(
+      <int>[],
+      (all, chunk) => all..addAll(chunk),
+    );
+    expect(response.statusCode, HttpStatus.partialContent);
+    expect(
+      response.headers.value(HttpHeaders.contentRangeHeader),
+      'bytes 0-1500000/${source.length}',
+    );
+    expect(bytes, source.sublist(0, 1500001));
     client.close(force: true);
   });
 
-  test('rejects a ranged response with the wrong byte length', () async {
+  test('falls back to an exact single Range after wrong byte length', () async {
     wrongLength = true;
     final url = proxy.proxyUrl('http://127.0.0.1:${origin.port}/media');
     final client = HttpClient();
     final request = await client.getUrl(Uri.parse(url));
     request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-1500000');
     final response = await request.close();
-    expect(response.statusCode, HttpStatus.badGateway);
+    final bytes = await response.fold<List<int>>(
+      <int>[],
+      (all, chunk) => all..addAll(chunk),
+    );
+    expect(response.statusCode, HttpStatus.partialContent);
+    expect(
+      response.headers.value(HttpHeaders.contentRangeHeader),
+      'bytes 0-1500000/${source.length}',
+    );
+    expect(bytes, source.sublist(0, 1500001));
     client.close(force: true);
   });
 
