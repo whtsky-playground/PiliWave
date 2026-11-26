@@ -83,6 +83,10 @@ jobs:
       - name: Apply Flutter patches
         shell: pwsh
         run: lib/scripts/patch.ps1 android
+      - name: Install native test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends libgtk-3-dev libx11-dev libxi-dev
       - name: Test and build
         run: |
           flutter test
