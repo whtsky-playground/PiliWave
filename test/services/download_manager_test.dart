@@ -123,5 +123,11 @@ Response<ResponseBody> _response(
 }) => Response<ResponseBody>(
   requestOptions: RequestOptions(path: '/media'),
   statusCode: statusCode,
-  data: ResponseBody(stream, statusCode, contentLength: contentLength),
+  data: ResponseBody(
+    stream,
+    statusCode,
+    headers: {
+      Headers.contentLengthHeader: [contentLength.toString()],
+    },
+  ),
 );

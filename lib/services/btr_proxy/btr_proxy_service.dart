@@ -163,26 +163,33 @@ final class BtrProxyService {
     }
 
     final partial = rangeHeader != null;
-    downstream.response
-      ..statusCode = partial ? HttpStatus.partialContent : HttpStatus.ok
-      ..headers.contentLength = range.length
-      ..headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
-    if (partial) {
-      downstream.response.headers.set(
-        HttpHeaders.contentRangeHeader,
-        'bytes ${range.start}-${range.end}/${probe.totalLength}',
-      );
-    }
-    if (probe.contentType != null) {
-      downstream.response.headers.set(HttpHeaders.contentTypeHeader, probe.contentType!);
+    void prepareResponse() {
+      downstream.response
+        ..statusCode = partial ? HttpStatus.partialContent : HttpStatus.ok
+        ..headers.contentLength = range.length
+        ..headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+      if (partial) {
+        downstream.response.headers.set(
+          HttpHeaders.contentRangeHeader,
+          'bytes ${range.start}-${range.end}/${probe.totalLength}',
+        );
+      }
+      if (probe.contentType != null) {
+        downstream.response.headers.set(
+          HttpHeaders.contentTypeHeader,
+          probe.contentType!,
+        );
+      }
     }
     if (downstream.method == 'HEAD') {
+      prepareResponse();
       await downstream.response.close();
       return;
     }
 
     final generation = _generation;
     final pieces = BtrRangePlanner.split(range);
+    var responsePrepared = false;
     for (var offset = 0; offset < pieces.length; offset += concurrency) {
       if (generation != _generation) throw const BtrCancelledException();
       final end = (offset + concurrency).clamp(offset, pieces.length).toInt();
@@ -193,6 +200,10 @@ final class BtrProxyService {
         generation,
         probe.totalLength,
       );
+      if (!responsePrepared) {
+        prepareResponse();
+        responsePrepared = true;
+      }
       for (final chunk in bytes) {
         if (generation != _generation) throw const BtrCancelledException();
         downstream.response.add(chunk);
