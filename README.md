@@ -35,6 +35,7 @@
 
 - Android 在线点播可选择开启实验性的 BTR-core MVP 本地代理，通过有序多 Range 请求改善单连接被限速时的播放。默认关闭；代理启动、不支持 Range 或实际代理打开/读流失败时会使用原始地址（读流失败仅自动回退一次并保留进度）。直播、本地文件播放和离线缓存不经过 BTR。当前只验证并开放 Android，其他平台不会被静默启用。
 - 离线缓存可选择“仅通过 Wi-Fi/以太网缓存”。蜂窝网络、断网或网络状态未知时会暂停并保留分片，网络恢复后自动继续；临时网络错误会进行有限次数的 Range 续传重试，失败条目不会阻塞后续队列。
+- Android 离线缓存使用 `dataSync` 前台服务，旨在帮助当前 Flutter/Dio 下载在普通后台或息屏时继续运行，并显示低优先级进度通知；实际效果仍受厂商电池管理策略影响，不作持续运行保证。它不是系统托管的下载任务，强制停止、进程被终止或重启仍会中断当前传输；重新打开应用后由持久化队列恢复。Android 15+ 的 `dataSync` 前台服务还有每 24 小时合计 6 小时的[官方时限](https://developer.android.com/develop/background-work/services/fgs/timeout)。若需要进程死亡后继续或超长传输，后续应另行设计原生 [UIDT/JobService](https://developer.android.com/develop/background-work/background-tasks/uidt) 或迁移下载器。iOS 后台下载需要 background URLSession，本功能不提供也不宣称支持。
 - BTR 的本地代理架构参考 GPL-3.0 的 `nishuodedui1145-del/PiliPlus@btr`（提交 `e133cd90`），多 Range 思路源自 MIT 许可的 Bilibili-thread-ripper；PiliWave 的精简 Dart 实现位于 `lib/services/btr_proxy/`。它并非参考分支的完整移植，目前没有 CDN 池/竞速、动态并发、SIDX 规划或重附着逻辑。本项目继续使用 GPL-3.0，并保留 PiliNara、PiliPlus 与原始项目署名。
 
 当前 Android/iOS 标识仍为 `com.example.pilinara`，尚未注册或确认新的 PiliWave 标识。GitHub Actions 未配置签名密钥时，Android release APK 会按现有 Gradle 配置回退到 debug 签名；正式分发前应配置仓库签名 secrets。AutoClean、竖向信息流和新增主题仅作为后续候选，不属于本轮实现。

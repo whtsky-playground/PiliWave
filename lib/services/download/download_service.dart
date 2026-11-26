@@ -19,6 +19,7 @@ import 'package:PiliPlus/models_new/video/video_detail/data.dart';
 import 'package:PiliPlus/models_new/video/video_detail/episode.dart' as ugc;
 import 'package:PiliPlus/models_new/video/video_detail/page.dart';
 import 'package:PiliPlus/models_new/video/video_play_info/subtitle.dart';
+import 'package:PiliPlus/services/download/download_foreground_service.dart';
 import 'package:PiliPlus/services/download/download_manager.dart';
 import 'package:PiliPlus/services/download/download_policy.dart';
 import 'package:PiliPlus/utils/accounts.dart';
@@ -47,6 +48,7 @@ class DownloadService extends GetxService {
   static const _entryFile = 'entry.json';
   static const _indexFile = 'index.json';
   static const _maxDanmakuConcurrency = 4;
+  static const _foregroundQueueTask = 'download-queue';
 
   /// 早期版本把 UGC 合集归属写进 `auto_folder_source_key` 时用的前缀。
   static const _ugcSeasonKeyPrefix = 'ugc-season:';
@@ -54,6 +56,7 @@ class DownloadService extends GetxService {
   final _downloadLock = Lock();
   final _entryWriteLock = Lock();
   final _networkLock = Lock();
+  final _foregroundService = DownloadForegroundService.instance;
 
   /// 弹幕下载锁：批量更新时外层 Future.wait 会并发调用多次 downloadDanmaku，
   /// 此锁确保同一时间只有一个视频在下载弹幕，避免总并发超过 _maxDanmakuConcurrency。
@@ -101,6 +104,7 @@ class DownloadService extends GetxService {
   @override
   void onClose() {
     _connectivitySubscription?.cancel();
+    unawaited(_foregroundService.finishTask(_foregroundQueueTask));
     super.onClose();
   }
 
@@ -131,6 +135,7 @@ class DownloadService extends GetxService {
         curDownload.refresh();
         waitDownloadQueue.refresh();
       }
+      await _foregroundService.finishTask(_foregroundQueueTask);
       return;
     }
     if (current?.status == DownloadStatus.waitingForNetwork) {
@@ -426,6 +431,7 @@ class DownloadService extends GetxService {
       curDownload.value = entry..status = DownloadStatus.waitingForNetwork;
       await _updateBiliDownloadEntryJson(entry);
       waitDownloadQueue.refresh();
+      await _foregroundService.finishTask(_foregroundQueueTask);
       return;
     }
     await _downloadManager?.cancel(isDelete: false);
@@ -442,6 +448,7 @@ class DownloadService extends GetxService {
     curDownload.value = entry;
     waitDownloadQueue.refresh();
     final generation = ++_downloadGeneration;
+    await _foregroundService.startTask(_foregroundQueueTask);
     await _startDownload(entry, generation);
   }
 
@@ -891,7 +898,9 @@ class DownloadService extends GetxService {
     _downloadManager = null;
     _audioDownloadManager = null;
     waitDownloadQueue.refresh();
-    nextDownload(skipCid: entry.cid);
+    if (!nextDownload(skipCid: entry.cid)) {
+      await _foregroundService.finishTask(_foregroundQueueTask);
+    }
   }
 
   Future<void> _updateBiliDownloadEntryJson(BiliDownloadEntryInfo entry) {
@@ -910,6 +919,13 @@ class DownloadService extends GetxService {
         ..downloadedBytes = progress
         ..status = DownloadStatus.downloading;
       curDownload.refresh();
+      unawaited(
+        _foregroundService.updateTask(
+          _foregroundQueueTask,
+          received: progress,
+          total: total,
+        ),
+      );
     }
   }
 
@@ -985,11 +1001,13 @@ class DownloadService extends GetxService {
     curDownload.value = null;
     _downloadManager = null;
     _audioDownloadManager = null;
-    nextDownload();
+    if (!nextDownload()) {
+      await _foregroundService.finishTask(_foregroundQueueTask);
+    }
   }
 
-  void nextDownload({int? skipCid}) {
-    if (!_networkAllowed) return;
+  bool nextDownload({int? skipCid}) {
+    if (!_networkAllowed) return false;
     BiliDownloadEntryInfo? next;
     for (final entry in waitDownloadQueue) {
       if (entry.cid == skipCid) continue;
@@ -1001,7 +1019,9 @@ class DownloadService extends GetxService {
         break;
       }
     }
-    if (next != null) queueDownload(next);
+    if (next == null) return false;
+    queueDownload(next);
+    return true;
   }
 
   Future<void> deleteDownload({
@@ -1071,8 +1091,9 @@ class DownloadService extends GetxService {
     } else {
       _updateCurStatus(DownloadStatus.pause);
     }
-    if (downloadNext) {
-      nextDownload();
+    final nextScheduled = downloadNext && nextDownload();
+    if (!nextScheduled) {
+      await _foregroundService.finishTask(_foregroundQueueTask);
     }
   }
 
