@@ -17,18 +17,13 @@ on:
                 default: true
                 type: boolean
 
-            tag:
-                description: "tag"
-                required: false
-                default: ""
-                type: string
-
 jobs:
     android:
         if: ${{ github.event_name == 'pull_request' || github.event.inputs.build_android == 'true' }}
         name: Release Android
         runs-on: ubuntu-latest
-        permissions: write-all
+        permissions:
+            contents: read
 
         steps:
             - name: 代码迁出
@@ -82,13 +77,18 @@ jobs:
 
             - name: Write key
               if: github.event_name == 'workflow_dispatch'
+              env:
+                  SIGN_KEYSTORE_BASE64: ${{ secrets.SIGN_KEYSTORE_BASE64 }}
+                  KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+                  KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+                  KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
               run: |
-                  if [ ! -z "${{ secrets.SIGN_KEYSTORE_BASE64 }}" ]; then
-                    echo "${{ secrets.SIGN_KEYSTORE_BASE64 }}" | base64 --decode > android/app/key.jks
+                  if [ -n "$SIGN_KEYSTORE_BASE64" ]; then
+                    printf '%s' "$SIGN_KEYSTORE_BASE64" | base64 --decode > android/app/key.jks
                     echo storeFile='key.jks' >> android/key.properties
-                    echo storePassword='${{ secrets.KEYSTORE_PASSWORD }}' >> android/key.properties
-                    echo keyAlias='${{ secrets.KEY_ALIAS }}' >> android/key.properties
-                    echo keyPassword='${{ secrets.KEY_PASSWORD }}' >> android/key.properties
+                    printf "storePassword='%s'\n" "$KEYSTORE_PASSWORD" >> android/key.properties
+                    printf "keyAlias='%s'\n" "$KEY_ALIAS" >> android/key.properties
+                    printf "keyPassword='%s'\n" "$KEY_PASSWORD" >> android/key.properties
                   fi
 
             - name: Set and Extract version
@@ -105,16 +105,6 @@ jobs:
                     mv "$file" "PiliNara_android_${{ env.version }}_${abi}.apk"
                   done
               shell: bash
-
-            - name: Release
-              if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag != '' }}
-              uses: softprops/action-gh-release@v3
-              with:
-                  tag_name: ${{ github.event.inputs.tag }}
-                  name: ${{ github.event.inputs.tag }}
-                  target_commitish: ${{ github.sha }}
-                  files: |
-                      PiliNara_android_*.apk
 
             - name: 上传
               uses: actions/upload-artifact@v7

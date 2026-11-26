@@ -2,13 +2,10 @@ name: Build for iOS
 
 on:
   workflow_call:
-    inputs:
-      tag:
-        description: "tag"
-        required: false
-        default: ""
-        type: string
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build-macos-app:
@@ -40,17 +37,7 @@ jobs:
           ln -sf ./build/ios/iphoneos Payload
           # make AltSign happy...
           find Payload/Runner.app/Frameworks -type d -name "*.framework" -exec codesign --force --sign - --preserve-metadata=identifier,entitlements {} \;
-          zip -r9 PiliNara_ios_${{env.version}}.ipa Payload/runner.app
-
-      - name: Release
-        if: ${{ github.event.inputs.tag != '' }}
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: ${{ github.event.inputs.tag }}
-          name: ${{ github.event.inputs.tag }}
-          target_commitish: ${{ github.sha }}
-          files: |
-            PiliNara_ios_*.ipa
+          zip -r9 PiliNara_ios_${{env.version}}.ipa Payload/Runner.app
 
       - name: Upload ios release
         uses: actions/upload-artifact@v7

@@ -195,6 +195,8 @@ abstract final class SettingBoxKey {
       enableVolumeBoost = 'enableVolumeBoost',
       downloadPath = 'downloadPath',
       cachePlayInfo = 'cachePlayInfo',
+      wifiOnlyDownloads = 'wifiOnlyDownloads',
+      btrEnabled = 'btrEnabled',
       imageSavePath = 'imageSavePath',
       followOrderType = 'followOrderType',
       enableImgMenu = 'enableImgMenu',

@@ -2,13 +2,10 @@ name: Build for Windows x64
 
 on:
   workflow_call:
-    inputs:
-      tag:
-        description: "tag"
-        required: false
-        default: ""
-        type: string
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build-windows-app:
@@ -59,17 +56,6 @@ jobs:
         run: |
           Compress-Archive -Path "Release/PiliNara-Win" -DestinationPath "PiliNara_windows_${{env.version}}_x64_portable.zip"
         shell: pwsh
-
-      - name: Release
-        if: ${{ github.event.inputs.tag != '' }}
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: ${{ github.event.inputs.tag }}
-          name: ${{ github.event.inputs.tag }}
-          target_commitish: ${{ github.sha }}
-          files: |
-            PiliNara_windows_*.zip
-            PiliNara-Win-Setup/PiliNara_windows_*.exe
 
       - name: Upload windows file release
         uses: actions/upload-artifact@v7

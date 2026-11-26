@@ -354,7 +354,10 @@ class DetailItem extends StatelessWidget {
                                     if (curDownload != null) {
                                       final status = curDownload.status;
                                       final color =
-                                          status != DownloadStatus.pause
+                                          status != DownloadStatus.pause &&
+                                              status !=
+                                                  DownloadStatus
+                                                      .waitingForNetwork
                                           ? theme.colorScheme.primary
                                           : theme.colorScheme.outline;
                                       return progressWidget(

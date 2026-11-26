@@ -57,7 +57,7 @@ class BiliDownloadEntryInfo with MultiSelectData {
 
   late String pageDirPath;
   late String entryDirPath;
-  late DownloadStatus status = .wait;
+  DownloadStatus status;
 
   int get cid => source?.cid ?? pageData!.cid;
 
@@ -214,6 +214,7 @@ class BiliDownloadEntryInfo with MultiSelectData {
     this.seasonInfo,
     this.subtitles,
     this.viewPoints,
+    this.status = DownloadStatus.wait,
   });
 
   factory BiliDownloadEntryInfo.fromJson(
@@ -262,6 +263,10 @@ class BiliDownloadEntryInfo with MultiSelectData {
         : null,
     subtitles: LocalSubtitle.fromCache(json['subtitles'], entryDirPath),
     viewPoints: ViewPoint.fromCache(json['view_points']),
+    status: DownloadStatus.values.firstWhere(
+      (status) => status.name == json['download_status'],
+      orElse: () => DownloadStatus.wait,
+    ),
   );
 
   Map<String, dynamic> toJson() => <String, dynamic>{
@@ -297,6 +302,7 @@ class BiliDownloadEntryInfo with MultiSelectData {
     'season_info': ?seasonInfo?.toJson(),
     'subtitles': ?subtitles?.map((e) => e.toJson()).toList(),
     'view_points': ?viewPoints?.map((e) => e.toJson()).toList(),
+    'download_status': status.name,
   };
 
   @override
@@ -535,6 +541,7 @@ enum DownloadStatus {
   failDownloadAudio('音频下载失败'),
   failDanmaku('获取弹幕失败'),
   failPlayUrl('获取播放地址失败'),
+  waitingForNetwork('等待 Wi-Fi/以太网'),
   pause('暂停中'),
   wait('等待中'),
   ;

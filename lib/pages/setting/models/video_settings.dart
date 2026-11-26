@@ -23,6 +23,14 @@ import 'package:material_design_icons_flutter/material_design_icons_flutter.dart
 import 'package:material_ui/material_ui.dart';
 
 List<SettingsModel> get videoSettings => [
+  if (Platform.isAndroid)
+    SwitchModel(
+      title: 'BTR 多 Range 加速',
+      subtitle: 'Android 在线点播实验性精简版；代理读流失败时仅回退一次直连。直播与离线缓存不受影响',
+      leading: const Icon(Icons.speed_outlined),
+      setKey: SettingBoxKey.btrEnabled,
+      defaultVal: false,
+    ),
   const SwitchModel(
     title: '开启硬解',
     subtitle: '以较低功耗播放视频，若异常卡死请关闭',

@@ -20,8 +20,10 @@ import 'package:PiliPlus/models_new/video/video_detail/episode.dart' as ugc;
 import 'package:PiliPlus/models_new/video/video_detail/page.dart';
 import 'package:PiliPlus/models_new/video/video_play_info/subtitle.dart';
 import 'package:PiliPlus/services/download/download_manager.dart';
+import 'package:PiliPlus/services/download/download_policy.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/cache_manager.dart';
+import 'package:PiliPlus/utils/connectivity_utils.dart';
 import 'package:PiliPlus/utils/danmaku_utils.dart';
 import 'package:PiliPlus/utils/extension/file_ext.dart';
 import 'package:PiliPlus/utils/extension/string_ext.dart';
@@ -37,6 +39,7 @@ import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
 import 'package:path/path.dart' as path;
 import 'package:synchronized/synchronized.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
 
 // ref https://github.com/10miaomiao/bilimiao2/blob/master/bilimiao-download/src/main/java/cn/a10miaomiao/bilimiao/download/DownloadService.kt
 
@@ -50,6 +53,7 @@ class DownloadService extends GetxService {
 
   final _downloadLock = Lock();
   final _entryWriteLock = Lock();
+  final _networkLock = Lock();
 
   /// 弹幕下载锁：批量更新时外层 Future.wait 会并发调用多次 downloadDanmaku，
   /// 此锁确保同一时间只有一个视频在下载弹幕，避免总并发超过 _maxDanmakuConcurrency。
@@ -72,6 +76,9 @@ class DownloadService extends GetxService {
 
   DownloadManager? _downloadManager;
   DownloadManager? _audioDownloadManager;
+  int _downloadGeneration = 0;
+  StreamSubscription<List<ConnectivityResult>>? _connectivitySubscription;
+  DownloadNetwork _network = DownloadNetwork.unknown;
 
   late Future<void> waitForInitialization;
 
@@ -85,6 +92,52 @@ class DownloadService extends GetxService {
   void onInit() {
     super.onInit();
     initDownloadList();
+    _connectivitySubscription = Connectivity().onConnectivityChanged.listen(
+      (results) => _applyNetwork(ConnectivityUtils.fromResults(results)),
+    );
+    refreshNetworkPolicy();
+  }
+
+  @override
+  void onClose() {
+    _connectivitySubscription?.cancel();
+    super.onClose();
+  }
+
+  Future<void> refreshNetworkPolicy() async {
+    await _applyNetwork(await ConnectivityUtils.downloadNetwork);
+  }
+
+  bool get _networkAllowed => DownloadPolicy.networkAllowed(
+    wifiEthernetOnly: Pref.wifiOnlyDownloads,
+    network: _network,
+  );
+
+  Future<void> _applyNetwork(DownloadNetwork network) =>
+      _networkLock.synchronized(() => _applyNetworkLocked(network));
+
+  Future<void> _applyNetworkLocked(DownloadNetwork network) async {
+    _network = network;
+    final current = curDownload.value;
+    if (!_networkAllowed) {
+      if (current != null && current.status.isDownloading) {
+        _downloadGeneration++;
+        await _downloadManager?.cancel(isDelete: false);
+        await _audioDownloadManager?.cancel(isDelete: false);
+        _downloadManager = null;
+        _audioDownloadManager = null;
+        current.status = DownloadStatus.waitingForNetwork;
+        await _updateBiliDownloadEntryJson(current);
+        curDownload.refresh();
+        waitDownloadQueue.refresh();
+      }
+      return;
+    }
+    if (current?.status == DownloadStatus.waitingForNetwork) {
+      await queueDownload(current!);
+    } else if (current == null) {
+      nextDownload();
+    }
   }
 
   void initDownloadList() {
@@ -100,6 +153,7 @@ class DownloadService extends GetxService {
       }
     }
     downloadList.sort((a, b) => b.timeUpdateStamp.compareTo(a.timeUpdateStamp));
+    if (_networkAllowed && curDownload.value == null) nextDownload();
   }
 
   @pragma('vm:notify-debugger-on-exception')
@@ -129,7 +183,8 @@ class DownloadService extends GetxService {
             if (entry.isCompleted) {
               result.add(entry);
             } else {
-              waitDownloadQueue.add(entry..status = DownloadStatus.wait);
+              if (entry.status.isDownloading) entry.status = DownloadStatus.wait;
+              waitDownloadQueue.add(entry);
             }
           } catch (_) {}
         }
@@ -361,6 +416,18 @@ class DownloadService extends GetxService {
   }
 
   Future<void> _prepareDownload(BiliDownloadEntryInfo entry) async {
+    if (!_networkAllowed) {
+      _downloadGeneration++;
+      await _downloadManager?.cancel(isDelete: false);
+      await _audioDownloadManager?.cancel(isDelete: false);
+      _downloadManager = null;
+      _audioDownloadManager = null;
+      _curCid = entry.cid;
+      curDownload.value = entry..status = DownloadStatus.waitingForNetwork;
+      await _updateBiliDownloadEntryJson(entry);
+      waitDownloadQueue.refresh();
+      return;
+    }
     await _downloadManager?.cancel(isDelete: false);
     await _audioDownloadManager?.cancel(isDelete: false);
     _downloadManager = null;
@@ -374,7 +441,8 @@ class DownloadService extends GetxService {
     _curCid = entry.cid;
     curDownload.value = entry;
     waitDownloadQueue.refresh();
-    await _startDownload(entry);
+    final generation = ++_downloadGeneration;
+    await _startDownload(entry, generation);
   }
 
   Future<bool> downloadDanmaku({
@@ -671,11 +739,23 @@ class DownloadService extends GetxService {
     }
   }
 
-  Future<void> _startDownload(BiliDownloadEntryInfo entry) async {
+  bool _canContinue(BiliDownloadEntryInfo entry, int generation) =>
+      generation == _downloadGeneration &&
+      curDownload.value?.cid == entry.cid &&
+      _networkAllowed;
+
+  Future<void> _startDownload(
+    BiliDownloadEntryInfo entry,
+    int generation,
+  ) async {
     try {
       if (!await downloadDanmaku(entry: entry)) {
+        if (_canContinue(entry, generation)) {
+          await _failCurrentAndContinue(entry, DownloadStatus.failDanmaku);
+        }
         return;
       }
+      if (!_canContinue(entry, generation)) return;
 
       // ugc segments
       if (entry.pageData != null && Pref.enableSponsorBlock) {
@@ -696,6 +776,7 @@ class DownloadService extends GetxService {
         pageData: entry.pageData,
       );
       final mediaFileInfo = downloadResult.mediaFileInfo;
+      if (!_canContinue(entry, generation)) return;
 
       // pgc segments
       if (noSegmentBefore && entry.segments != null) {
@@ -718,7 +799,7 @@ class DownloadService extends GetxService {
         if (cachePlayInfo) updatePlayInfo(entry),
       ]);
 
-      if (curDownload.value?.cid != entry.cid) {
+      if (!_canContinue(entry, generation)) {
         return;
       }
 
@@ -731,6 +812,7 @@ class DownloadService extends GetxService {
             path: path.join(videoDir.path, PathUtils.videoNameType1),
             onReceiveProgress: _onReceive,
             onDone: _onDone,
+            refreshUrl: () => _refreshMediaUrl(entry, audio: false),
           );
           break;
         case Type2 mediaFileInfo:
@@ -739,6 +821,7 @@ class DownloadService extends GetxService {
             path: path.join(videoDir.path, PathUtils.videoNameType2),
             onReceiveProgress: _onReceive,
             onDone: _onDone,
+            refreshUrl: () => _refreshMediaUrl(entry, audio: false),
           );
           final audio = mediaFileInfo.audio;
           if (audio != null && audio.isNotEmpty) {
@@ -747,6 +830,7 @@ class DownloadService extends GetxService {
               path: path.join(videoDir.path, PathUtils.audioNameType2),
               onReceiveProgress: null,
               onDone: _onAudioDone,
+              refreshUrl: () => _refreshMediaUrl(entry, audio: true),
             );
           }
           late final first = mediaFileInfo.video.first;
@@ -762,11 +846,52 @@ class DownloadService extends GetxService {
           break;
       }
     } catch (e) {
-      _updateCurStatus(DownloadStatus.failPlayUrl);
+      if (_canContinue(entry, generation)) {
+        await _failCurrentAndContinue(entry, DownloadStatus.failPlayUrl);
+      }
       if (kDebugMode) {
         debugPrint('get download url error: $e');
       }
     }
+  }
+
+  Future<String?> _refreshMediaUrl(
+    BiliDownloadEntryInfo entry, {
+    required bool audio,
+  }) async {
+    try {
+      final result = await DownloadHttp.getVideoUrl(
+        entry: entry,
+        ep: entry.ep,
+        source: entry.source,
+        pageData: entry.pageData,
+      );
+      return switch (result.mediaFileInfo) {
+        Type1(:final segmentList) when !audio => segmentList.first.url,
+        Type2(:final video) when !audio => video.first.baseUrl,
+        Type2(audio: final audioList)
+            when audio && audioList != null && audioList.isNotEmpty =>
+          audioList.first.baseUrl,
+        _ => null,
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _failCurrentAndContinue(
+    BiliDownloadEntryInfo entry,
+    DownloadStatus status,
+  ) async {
+    entry.status = status;
+    await _updateBiliDownloadEntryJson(entry);
+    if (curDownload.value?.cid != entry.cid) return;
+    _curCid = null;
+    curDownload.value = null;
+    _downloadManager = null;
+    _audioDownloadManager = null;
+    waitDownloadQueue.refresh();
+    nextDownload(skipCid: entry.cid);
   }
 
   Future<void> _updateBiliDownloadEntryJson(BiliDownloadEntryInfo entry) {
@@ -790,7 +915,17 @@ class DownloadService extends GetxService {
 
   void _onDone([Object? error]) {
     if (error != null) {
-      _updateCurStatus(_downloadManager?.status ?? DownloadStatus.pause);
+      final status = _downloadManager?.status ?? DownloadStatus.pause;
+      _updateCurStatus(status);
+      final entry = curDownload.value;
+      if (status == DownloadStatus.failDownload && entry != null) {
+        final audioManager = _audioDownloadManager;
+        _audioDownloadManager = null;
+        if (audioManager != null) {
+          unawaited(audioManager.cancel(isDelete: false));
+        }
+        _failCurrentAndContinue(entry, status);
+      }
       return;
     }
 
@@ -802,6 +937,10 @@ class DownloadService extends GetxService {
     _updateCurStatus(status);
 
     if (curDownload.value case final curEntryInfo?) {
+      if (status == DownloadStatus.failDownloadAudio) {
+        _failCurrentAndContinue(curEntryInfo, status);
+        return;
+      }
       curEntryInfo.downloadedBytes = curEntryInfo.totalBytes;
       if (status == DownloadStatus.completed) {
         _completeDownload();
@@ -822,6 +961,10 @@ class DownloadService extends GetxService {
               ? DownloadStatus.failDownloadAudio
               : status,
         );
+        final entry = curDownload.value;
+        if (status == DownloadStatus.failDownload && entry != null) {
+          _failCurrentAndContinue(entry, DownloadStatus.failDownloadAudio);
+        }
       }
     }
   }
@@ -845,10 +988,20 @@ class DownloadService extends GetxService {
     nextDownload();
   }
 
-  void nextDownload() {
-    if (waitDownloadQueue.isNotEmpty) {
-      queueDownload(waitDownloadQueue.first);
+  void nextDownload({int? skipCid}) {
+    if (!_networkAllowed) return;
+    BiliDownloadEntryInfo? next;
+    for (final entry in waitDownloadQueue) {
+      if (entry.cid == skipCid) continue;
+      final runnable = entry.status == DownloadStatus.wait ||
+          entry.status == DownloadStatus.pause ||
+          entry.status == DownloadStatus.waitingForNetwork;
+      if (runnable) {
+        next = entry;
+        break;
+      }
     }
+    if (next != null) queueDownload(next);
   }
 
   Future<void> deleteDownload({
@@ -901,6 +1054,7 @@ class DownloadService extends GetxService {
     required bool isDelete,
     bool downloadNext = true,
   }) async {
+    _downloadGeneration++;
     await _downloadManager?.cancel(isDelete: isDelete);
     await _audioDownloadManager?.cancel(isDelete: isDelete);
     _downloadManager = null;
@@ -1027,4 +1181,3 @@ extension SetNotifierExt on SetNotifier {
     }
   }
 }
-

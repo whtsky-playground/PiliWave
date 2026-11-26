@@ -12,7 +12,8 @@ jobs:
   android-debug:
     name: Build Debug APK
     runs-on: ubuntu-latest
-    permissions: write-all
+    permissions:
+      contents: read
 
     steps:
       - name: 代码迁出

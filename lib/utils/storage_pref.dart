@@ -1837,4 +1837,10 @@ abstract final class Pref {
 
   static bool get cachePlayInfo =>
       _setting.get(SettingBoxKey.cachePlayInfo, defaultValue: true);
+
+  static bool get wifiOnlyDownloads =>
+      _setting.get(SettingBoxKey.wifiOnlyDownloads, defaultValue: false);
+
+  static bool get btrEnabled =>
+      _setting.get(SettingBoxKey.btrEnabled, defaultValue: false);
 }

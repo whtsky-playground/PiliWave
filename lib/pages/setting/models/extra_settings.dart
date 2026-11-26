@@ -38,6 +38,18 @@ import 'package:material_design_icons_flutter/material_design_icons_flutter.dart
 import 'package:material_ui/material_ui.dart' hide RefreshIndicator;
 
 List<SettingsModel> get extraSettings => [
+  SwitchModel(
+    title: '仅通过 Wi-Fi/以太网缓存',
+    subtitle: '蜂窝网络、断网或网络状态未知时暂停并保留已下载内容，恢复后自动继续',
+    leading: Icon(Icons.wifi_outlined),
+    setKey: SettingBoxKey.wifiOnlyDownloads,
+    defaultVal: false,
+    onChanged: (_) {
+      if (Get.isRegistered<DownloadService>()) {
+        Get.find<DownloadService>().refreshNetworkPolicy();
+      }
+    },
+  ),
   if (PlatformUtils.isDesktop) ...[
     SwitchModel(
       title: '退出时最小化',

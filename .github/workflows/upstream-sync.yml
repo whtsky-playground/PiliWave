@@ -1,0 +1,35 @@
+name: Sync upstream
+
+on:
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: upstream-sync-main
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Merge Starfallan/PiliNara main
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/Starfallan/PiliNara.git
+          git fetch --no-tags upstream main
+          if ! git merge --no-edit upstream/main; then
+            git merge --abort
+            echo "Upstream merge conflicted; custom changes were left untouched." >&2
+            exit 1
+          fi
+          git push origin HEAD:main

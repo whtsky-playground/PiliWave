@@ -59,6 +59,7 @@ import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/models/data_source.dart';
 import 'package:PiliPlus/plugin/pl_player/models/heart_beat_type.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
+import 'package:PiliPlus/services/btr_proxy/btr_proxy_service.dart';
 import 'package:PiliPlus/services/download/download_library_service.dart';
 import 'package:PiliPlus/services/download/download_service.dart';
 import 'package:PiliPlus/services/pip_overlay_service.dart';
@@ -515,6 +516,18 @@ class VideoDetailController extends GetxController
     plPlayerController.onNeedsPlayerInit = () async {
       playedTime = plPlayerController.videoPlayerController?.state.position;
       await playerInit();
+    };
+    plPlayerController.onBtrPlaybackError = (position, wasPlaying) async {
+      if (isFileSource || !Platform.isAndroid) return;
+      final context = '$bvid:${cid.value}';
+      if (_btrContext != context || _btrBypassForContext) return;
+      _btrBypassForContext = true;
+      playedTime = position;
+      BtrProxyService.instance.cancelActive();
+      if (kDebugMode) {
+        debugPrint('BTR playback failed; reopening current VOD directly');
+      }
+      await playerInit(autoplay: wasPlaying);
     };
 
     // 开启新视频时，如果存在前代播放器的应用内小窗，则按播放上下文决定是否重置旧状态
@@ -993,18 +1006,19 @@ class VideoDetailController extends GetxController
     Duration? seek = defaultST ?? playedTime;
     if (seek == .zero) seek = null;
     seek ??= getFirstSegment();
+    final DataSource dataSource;
+    if (isFileSource) {
+      dataSource = FileSource(
+        dir: args['dirPath'],
+        typeTag: entry.typeTag!,
+        isMp4: entry.mediaType == 1,
+        hasDashAudio: entry.hasDashAudio,
+      );
+    } else {
+      dataSource = await _onlineDataSource();
+    }
     await plPlayerController.setDataSource(
-      isFileSource
-          ? FileSource(
-              dir: args['dirPath'],
-              typeTag: entry.typeTag!,
-              isMp4: entry.mediaType == 1,
-              hasDashAudio: entry.hasDashAudio,
-            )
-          : NetworkSource(
-              videoSource: videoUrl!,
-              audioSource: audioUrl,
-            ),
+      dataSource,
       seekTo: seek,
       duration: data.timeLength == null
           ? null
@@ -1064,7 +1078,42 @@ class VideoDetailController extends GetxController
     defaultST = null;
   }
 
+  Future<NetworkSource> _onlineDataSource() async {
+    final direct = NetworkSource(videoSource: videoUrl!, audioSource: audioUrl);
+    final context = '$bvid:${cid.value}';
+    if (_btrContext != context) {
+      _btrContext = context;
+      _btrBypassForContext = false;
+    }
+    if (!Platform.isAndroid || !Pref.btrEnabled || _btrBypassForContext) {
+      return direct;
+    }
+    final video = videoUrl!;
+    if (!video.startsWith('http://') && !video.startsWith('https://')) {
+      return direct;
+    }
+    try {
+      await BtrProxyService.instance.ensureStarted();
+      final audio = audioUrl;
+      return NetworkSource(
+        videoSource: BtrProxyService.instance.proxyUrl(video),
+        audioSource: audio != null &&
+                (audio.startsWith('http://') || audio.startsWith('https://'))
+            ? BtrProxyService.instance.proxyUrl(audio, concurrency: 2)
+            : audio,
+      );
+    } catch (error) {
+      if (kDebugMode) {
+        debugPrint('BTR setup failed, using direct playback: $error');
+      }
+      return direct;
+    }
+  }
+
   bool isQuerying = false;
+
+  String? _btrContext;
+  bool _btrBypassForContext = false;
 
   String? _lastQueryBvid;
   int? _lastQueryCid;
@@ -1815,6 +1864,7 @@ class VideoDetailController extends GetxController
   @override
   void onClose() {
     plPlayerController.onNeedsPlayerInit = null;
+    plPlayerController.onBtrPlaybackError = null;
     if (isEnteringPip) {
       // 正在进入小窗，保留资源
       return;
@@ -1842,10 +1892,12 @@ class VideoDetailController extends GetxController
     vttSubtitles.clear();
     danmakuMaskController.dispose();
     Get.delete<AiChatController>(tag: heroTag);
+    if (!isFileSource) BtrProxyService.instance.scheduleStop();
     super.onClose();
   }
 
   void onReset({bool isStein = false}) {
+    if (!isFileSource) BtrProxyService.instance.cancelActive();
     if (isFileSource) {
       cacheLocalProgress();
     }

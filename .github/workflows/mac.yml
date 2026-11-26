@@ -2,13 +2,10 @@ name: Build for Mac
 
 on:
   workflow_call:
-    inputs:
-      tag:
-        description: "tag"
-        required: false
-        default: ""
-        type: string
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build-mac-app:
@@ -45,16 +42,6 @@ jobs:
 
       - name: Rename DMG
         run: mv PiliNara*.dmg PiliNara_macos_${{ env.version }}.dmg
-
-      - name: Release
-        if: ${{ github.event.inputs.tag != '' }}
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: ${{ github.event.inputs.tag }}
-          name: ${{ github.event.inputs.tag }}
-          target_commitish: ${{ github.sha }}
-          files: |
-            PiliNara_macos_*.dmg
 
       - name: Upload macos release
         uses: actions/upload-artifact@v7

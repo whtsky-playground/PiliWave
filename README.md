@@ -27,9 +27,17 @@
 - 本项目PiliNara是基于[PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus)进行修改的,做了一些自用的改动.
 - 本仓库保留了PiliPlus的所有功能,并在此基础上进行了部分自用的优化和调整.支持导入PiliPlus的设置和数据，也应该支持了导出设置和数据到PiliPlus.
 - 本项目会定期同步PiliPlus的更新,并在此基础上进行修改和优化.
-- 本项目仅供个人学习和测试使用，目前只打包了安卓版本,如有需要请自行Fork后编译.
+- 本项目仅供个人学习和测试使用；仓库 Actions 可按需构建 Android、未签名 iOS、macOS、Linux 与 Windows 产物。
 - 有啥需要的功能或者想法欢迎提issue或者PR,我会尽量抽时间进行开发和完善.
 - 本人开发水平有限，可能存在一些bug和不完善的地方，欢迎提交issue和PR.
+
+### PiliWave 增强
+
+- Android 在线点播可选择开启实验性的 BTR-core MVP 本地代理，通过有序多 Range 请求改善单连接被限速时的播放。默认关闭；代理启动、不支持 Range 或实际代理打开/读流失败时会使用原始地址（读流失败仅自动回退一次并保留进度）。直播、本地文件播放和离线缓存不经过 BTR。当前只验证并开放 Android，其他平台不会被静默启用。
+- 离线缓存可选择“仅通过 Wi-Fi/以太网缓存”。蜂窝网络、断网或网络状态未知时会暂停并保留分片，网络恢复后自动继续；临时网络错误会进行有限次数的 Range 续传重试，失败条目不会阻塞后续队列。
+- BTR 的本地代理架构参考 GPL-3.0 的 `nishuodedui1145-del/PiliPlus@btr`（提交 `e133cd90`），多 Range 思路源自 MIT 许可的 Bilibili-thread-ripper；PiliWave 的精简 Dart 实现位于 `lib/services/btr_proxy/`。它并非参考分支的完整移植，目前没有 CDN 池/竞速、动态并发、SIDX 规划或重附着逻辑。本项目继续使用 GPL-3.0，并保留 PiliNara、PiliPlus 与原始项目署名。
+
+当前 Android/iOS 标识仍为 `com.example.pilinara`，尚未注册或确认新的 PiliWave 标识。GitHub Actions 未配置签名密钥时，Android release APK 会按现有 Gradle 配置回退到 debug 签名；正式分发前应配置仓库签名 secrets。AutoClean、竖向信息流和新增主题仅作为后续候选，不属于本轮实现。
 
 在此致敬原作者和上游作者的无私奉献。如有侵权请联系删除。
 

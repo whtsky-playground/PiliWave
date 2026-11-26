@@ -32,6 +32,7 @@ import 'package:PiliPlus/plugin/pl_player/models/video_fit_type.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/danmaku_options.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/fullscreen.dart';
 import 'package:PiliPlus/services/live_pip_overlay_service.dart';
+import 'package:PiliPlus/services/btr_proxy/btr_proxy_service.dart';
 import 'package:PiliPlus/services/pip_overlay_service.dart';
 import 'package:PiliPlus/services/service_locator.dart';
 import 'package:PiliPlus/utils/accounts.dart';
@@ -79,6 +80,10 @@ import 'package:PiliPlus/plugin/pl_player/models/auto_audio_only_state.dart';
 
 typedef PlayCallback = Future<void>? Function();
 typedef PlayerInitCallback = Future<void> Function();
+typedef BtrFallbackCallback = Future<void> Function(
+  Duration position,
+  bool wasPlaying,
+);
 typedef PlayOwner = ({String tag, Type? type});
 
 class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
@@ -231,6 +236,13 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
   /// 自动恢复需要重初始化的回调（视频→playerInit，直播→queryLiveUrl）
   PlayerInitCallback? onNeedsPlayerInit;
+
+  /// Reopens the current online VOD with its original URLs after one BTR
+  /// proxy/open/read failure. The video-page controller owns the one-shot
+  /// bypass because it also owns the direct sources.
+  BtrFallbackCallback? onBtrPlaybackError;
+  bool _btrFallbackRequested = false;
+  DateTime? _ignoreBtrErrorsUntil;
 
   /// 镜像
   late final RxBool flipX = false.obs;
@@ -1063,6 +1075,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       this.width = width;
       this.height = height;
       this.dataSource = dataSource;
+      _btrFallbackRequested = false;
+      _ignoreBtrErrorsUntil = null;
       _autoPlay = autoplay;
       // 初始化数据加载状态
       dataStatus.value = DataStatus.loading;
@@ -1489,6 +1503,21 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
           }
           return;
         }
+        final btrFallback = onBtrPlaybackError;
+        if (!_btrFallbackRequested &&
+            _isBtrDataSource &&
+            _isBtrProxyFailure(event) &&
+            !_isExpectedBtrSeekCancellation &&
+            btrFallback != null) {
+          _btrFallbackRequested = true;
+          final state = player.state;
+          final shouldPlay =
+              state.playing ||
+              playerStatus.isPlaying ||
+              (state.position == Duration.zero && _autoPlay);
+          unawaited(btrFallback(state.position, shouldPlay));
+          return;
+        }
         if (event.startsWith("Failed to open https://") ||
             event.startsWith("Can not open external file https://") ||
             //tcp: ffurl_read returned 0xdfb9b0bb
@@ -1547,6 +1576,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   Future<void> seekTo(Duration position) async {
     if (_playerCount == 0) return;
 
+    _cancelBtrForSeek();
     _heartDuration = position.inSeconds;
 
     danmakuController?.clear();
@@ -1557,6 +1587,30 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       if (kDebugMode) debugPrint('seek failed: $e');
     }
   }
+
+  void _cancelBtrForSeek() {
+    if (Platform.isAndroid && Pref.btrEnabled && !isLive && !isFileSource) {
+      _ignoreBtrErrorsUntil = DateTime.now().add(const Duration(seconds: 2));
+      BtrProxyService.instance.cancelActive();
+    }
+  }
+
+  bool get _isExpectedBtrSeekCancellation =>
+      _ignoreBtrErrorsUntil?.isAfter(DateTime.now()) == true;
+
+  bool get _isBtrDataSource =>
+      dataSource is NetworkSource &&
+      (dataSource.videoSource.startsWith('http://127.0.0.1:') ||
+          dataSource.audioSource?.startsWith('http://127.0.0.1:') == true);
+
+  static bool _isBtrProxyFailure(String event) =>
+      event.contains('127.0.0.1') ||
+      event.startsWith('Failed to open ') ||
+      event.startsWith('Can not open ') ||
+      event.startsWith('Cannot open ') ||
+      event.startsWith('tcp: ffurl_read returned ') ||
+      event.contains('HTTP error') ||
+      event.contains('av_read_frame');
 
   /// 设置倍速
   Future<void> setPlaybackSpeed(double speed) async {
@@ -1993,6 +2047,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   // 双击播放、暂停
   Future<void> onDoubleTapCenter() async {
     if (!isLive && isCompleted) {
+      _cancelBtrForSeek();
       await videoPlayerController!.seek(Duration.zero);
       await _rawPlay();
     } else if (videoPlayerController!.state.playing) {

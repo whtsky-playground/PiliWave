@@ -30,6 +30,13 @@
 
 Download a build from [Releases](https://github.com/Starfallan/PiliNara/releases), or clone the repository and build it locally.
 
+## PiliWave additions
+
+- Optional Android-only experimental BTR-core MVP loopback proxy for online VOD, using ordered concurrent byte ranges. It is off by default, falls back once to the original source at the current position after a proxy open/read failure, and never handles live streams, local files, or offline downloads.
+- Optional Wi-Fi/Ethernet-only offline queue with partial-file retention, automatic resume, bounded Range retries, signed-URL refresh, and queue advancement after exhausted failures.
+
+The BTR architecture is based on the GPL-3.0 `nishuodedui1145-del/PiliPlus@btr` branch at `e133cd90`; the multi-Range concept was inspired by MIT-licensed Bilibili-thread-ripper. This small Dart MVP is not full reference-branch parity: it does not yet include the CDN pool/racer, adaptive concurrency, SIDX planning, or proxy re-attachment. GPL-3.0 and all upstream credits remain in effect. The Android/iOS identifier is still `com.example.pilinara`; no PiliWave identifier is claimed. Android Actions builds use the existing debug-signing fallback unless release-signing secrets are configured. AutoClean, vertical feeds, and additional themes remain possible future work, not current scope.
+
 ## Disclaimer
 
 PiliNara is a personal project developed for educational purposes, intended only for learning and testing. Please delete it within 24 hours of downloading.
