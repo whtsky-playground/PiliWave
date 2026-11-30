@@ -25,13 +25,17 @@ void main() {
       isAndroid: () => true,
     );
 
-    await service.startTask('video', received: 20, total: 100);
-    await service.startTask('audio', received: 10, total: 100);
+    await service.startTask('cid:1', received: 20, total: 100);
+    await service.startTask('cid:2', received: 10, total: 100);
 
     expect(adapter.startCalls, 1);
     expect(adapter.updates, hasLength(1));
     expect(adapter.updates.single.title, contains('2'));
     expect(adapter.updates.single.text, contains('15%'));
+
+    await service.finishTask('cid:1');
+    expect(adapter.updates.last.title, isNot(contains('2')));
+    expect(adapter.stopCalls, 0);
   });
 
   test('updates notification progress and stops after the final task', () async {
@@ -41,15 +45,15 @@ void main() {
       isAndroid: () => true,
     );
 
-    await service.startTask('video');
-    await service.startTask('audio');
-    await service.updateTask('video', received: 50, total: 100);
+    await service.startTask('cid:1');
+    await service.startTask('cid:2');
+    await service.updateTask('cid:1', received: 50, total: 100);
 
     expect(adapter.updates.last.text, contains('50%'));
 
-    await service.finishTask('video');
+    await service.finishTask('cid:1');
     expect(adapter.stopCalls, 0);
-    await service.finishTask('audio');
+    await service.finishTask('cid:2');
     expect(adapter.stopCalls, 1);
   });
 

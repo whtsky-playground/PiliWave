@@ -14,6 +14,7 @@ import 'package:PiliPlus/models/common/sponsor_block/skip_type.dart';
 import 'package:PiliPlus/pages/common/slide/common_slide_page.dart';
 import 'package:PiliPlus/pages/home/controller.dart';
 import 'package:PiliPlus/pages/setting/models/model.dart';
+import 'package:PiliPlus/pages/setting/widgets/select_dialog.dart';
 import 'package:PiliPlus/pages/setting/widgets/slider_dialog.dart';
 import 'package:PiliPlus/services/download/download_service.dart';
 import 'package:PiliPlus/utils/accounts.dart';
@@ -38,6 +39,27 @@ import 'package:material_design_icons_flutter/material_design_icons_flutter.dart
 import 'package:material_ui/material_ui.dart' hide RefreshIndicator;
 
 List<SettingsModel> get extraSettings => [
+  NormalModel(
+    title: '同时缓存任务数',
+    getSubtitle: () => '当前同时缓存 ${Pref.downloadTaskCount} 个任务',
+    leading: const Icon(Icons.download_for_offline_outlined),
+    onTap: (context, setState) async {
+      final result = await showDialog<int>(
+        context: context,
+        builder: (context) => SelectDialog<int>(
+          title: '同时缓存任务数',
+          value: Pref.downloadTaskCount,
+          values: const [(1, '1 个'), (2, '2 个'), (3, '3 个')],
+        ),
+      );
+      if (result == null) return;
+      await GStorage.setting.put(SettingBoxKey.downloadTaskCount, result);
+      if (Get.isRegistered<DownloadService>()) {
+        await Get.find<DownloadService>().updateTaskLimit(result);
+      }
+      setState();
+    },
+  ),
   SwitchModel(
     title: '仅通过 Wi-Fi/以太网缓存',
     subtitle: '蜂窝网络、断网或网络状态未知时暂停并保留已下载内容，恢复后自动继续',

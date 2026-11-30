@@ -196,6 +196,7 @@ abstract final class SettingBoxKey {
       downloadPath = 'downloadPath',
       cachePlayInfo = 'cachePlayInfo',
       wifiOnlyDownloads = 'wifiOnlyDownloads',
+      downloadTaskCount = 'downloadTaskCount',
       btrEnabled = 'btrEnabled',
       imageSavePath = 'imageSavePath',
       followOrderType = 'followOrderType',

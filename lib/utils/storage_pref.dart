@@ -37,6 +37,7 @@ import 'package:PiliPlus/plugin/pl_player/models/bottom_progress_behavior.dart';
 import 'package:PiliPlus/plugin/pl_player/models/fullscreen_mode.dart';
 import 'package:PiliPlus/plugin/pl_player/models/hwdec_type.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_repeat.dart';
+import 'package:PiliPlus/services/download/download_scheduler.dart';
 import 'package:PiliPlus/utils/device_utils.dart';
 import 'package:PiliPlus/utils/extension/iterable_ext.dart';
 import 'package:PiliPlus/utils/extension/num_ext.dart';
@@ -1840,6 +1841,10 @@ abstract final class Pref {
 
   static bool get wifiOnlyDownloads =>
       _setting.get(SettingBoxKey.wifiOnlyDownloads, defaultValue: false);
+
+  static int get downloadTaskCount => DownloadTaskLimits.normalize(
+    _setting.get(SettingBoxKey.downloadTaskCount, defaultValue: 1),
+  );
 
   static bool get btrEnabled =>
       _setting.get(SettingBoxKey.btrEnabled, defaultValue: false);

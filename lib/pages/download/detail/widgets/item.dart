@@ -131,13 +131,10 @@ class DetailItem extends StatelessWidget {
                     });
                   }
                 } else {
-                  final curDownload = downloadService.curDownload.value;
-                  if (curDownload != null &&
-                      curDownload.cid == cid &&
-                      curDownload.status.isDownloading) {
+                  if (downloadService.isActiveCid(entry.cid)) {
                     downloadService.cancelDownload(
+                      entry: entry,
                       isDelete: false,
-                      downloadNext: false,
                     );
                   } else {
                     downloadService.queueDownload(entry);
@@ -349,10 +346,13 @@ class DetailItem extends StatelessWidget {
                             ? RepaintBoundary(
                                 child: Obx(
                                   () {
-                                    final curDownload =
-                                        downloadService.curDownload.value;
-                                    if (curDownload != null) {
-                                      final status = curDownload.status;
+                                    final isQueued = downloadService
+                                        .waitDownloadQueue
+                                        .contains(entry);
+                                    final activeEntry = downloadService
+                                        .activeEntry(entry.cid);
+                                    if (isQueued && activeEntry != null) {
+                                      final status = activeEntry.status;
                                       final color =
                                           status != DownloadStatus.pause &&
                                               status !=
@@ -367,12 +367,12 @@ class DetailItem extends StatelessWidget {
                                                     DownloadStatus
                                                         .downloading ||
                                                 status == DownloadStatus.pause
-                                            ? '${curDownload.downloadedBytes.formatSize}/${curDownload.totalBytes.formatSize}'
+                                            ? '${activeEntry.downloadedBytes.formatSize}/${activeEntry.totalBytes.formatSize}'
                                             : '',
-                                        progress: curDownload.totalBytes == 0
+                                        progress: activeEntry.totalBytes == 0
                                             ? 0
-                                            : curDownload.downloadedBytes /
-                                                  curDownload.totalBytes,
+                                            : activeEntry.downloadedBytes /
+                                                  activeEntry.totalBytes,
                                         color: color,
                                         highlightColor: theme.highlightColor,
                                       );
