@@ -28,6 +28,8 @@ on:
         type: boolean
         default: false
   push:
+    branches:
+      - main
     tags:
       - "v*"
 
@@ -40,7 +42,9 @@ concurrency:
 
 jobs:
   android:
-    if: github.event_name == 'push' || inputs.build_android
+    if: >-
+      ${{ github.event_name == 'push' ||
+          (github.event_name == 'workflow_dispatch' && inputs.build_android) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -105,25 +109,33 @@ jobs:
           if-no-files-found: error
 
   ios:
-    if: github.event_name == 'push' || inputs.build_ios
+    if: >-
+      ${{ (github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v')) ||
+          (github.event_name == 'workflow_dispatch' && inputs.build_ios) }}
     uses: ./.github/workflows/ios.yml
     permissions:
       contents: read
 
   macos:
-    if: github.event_name == 'push' || inputs.build_macos
+    if: >-
+      ${{ (github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v')) ||
+          (github.event_name == 'workflow_dispatch' && inputs.build_macos) }}
     uses: ./.github/workflows/mac.yml
     permissions:
       contents: read
 
   linux:
-    if: github.event_name == 'push' || inputs.build_linux
+    if: >-
+      ${{ (github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v')) ||
+          (github.event_name == 'workflow_dispatch' && inputs.build_linux) }}
     uses: ./.github/workflows/linux_x64.yml
     permissions:
       contents: read
 
   windows:
-    if: github.event_name == 'push' || inputs.build_windows
+    if: >-
+      ${{ (github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v')) ||
+          (github.event_name == 'workflow_dispatch' && inputs.build_windows) }}
     uses: ./.github/workflows/win_x64.yml
     permissions:
       contents: read
@@ -137,6 +149,7 @@ jobs:
   release:
     if: >-
       ${{ always() && github.event_name == 'push' &&
+          github.ref_type == 'tag' && startsWith(github.ref_name, 'v') &&
           needs.android.result == 'success' &&
           needs.ios.result == 'success' &&
           needs.macos.result == 'success' &&
