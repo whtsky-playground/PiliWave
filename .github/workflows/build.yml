@@ -95,17 +95,41 @@ jobs:
         run: |
           flutter test test/services/
           flutter build apk --release --split-per-abi --dart-define-from-file=pili_release.json --pub
+      - name: Verify Android release identity
+        shell: bash
+        run: |
+          mapfile -t apks < <(find build/app/outputs/flutter-apk -maxdepth 1 -type f -name 'app-*-release.apk' -print)
+          if (( ${#apks[@]} == 0 )); then
+            echo "No split release APKs were produced." >&2
+            exit 1
+          fi
+          aapt_path=$(find "$ANDROID_SDK_ROOT/build-tools" -type f -name aapt -print | sort -V | tail -n 1)
+          if [[ -z "$aapt_path" ]]; then
+            echo "Android SDK aapt was not found." >&2
+            exit 1
+          fi
+          for apk in "${apks[@]}"; do
+            badging=$("$aapt_path" dump badging "$apk")
+            grep -Fq "package: name='com.example.piliwave'" <<<"$badging" || {
+              echo "Unexpected package identity in $apk" >&2
+              exit 1
+            }
+            grep -Fq "application-label:'PiliWave'" <<<"$badging" || {
+              echo "Unexpected application label in $apk" >&2
+              exit 1
+            }
+          done
       - name: Rename APKs
         shell: bash
         run: |
           for file in build/app/outputs/flutter-apk/app-*-release.apk; do
             abi=$(basename "$file" | sed -E 's/app-(.*)-release\.apk/\1/')
-            mv "$file" "PiliNara_android_${{ env.version }}_${abi}.apk"
+            mv "$file" "PiliWave_android_${{ env.version }}_${abi}.apk"
           done
       - uses: actions/upload-artifact@v7
         with:
-          name: Android-release
-          path: PiliNara_android_*.apk
+          name: PiliWave-Android-release
+          path: PiliWave_android_*.apk
           if-no-files-found: error
 
   ios:

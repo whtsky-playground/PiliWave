@@ -61,14 +61,14 @@ jobs:
         shell: bash
         run: |
           mkdir -p output
-          mv build/app/outputs/flutter-apk/app-debug.apk "output/PiliNara_android_${{ env.version }}_debug.apk"
+          mv build/app/outputs/flutter-apk/app-debug.apk "output/PiliWave_android_${{ env.version }}_debug.apk"
 
       - name: Upload Android debug APK
         uses: actions/upload-artifact@v7
         with:
           archive: false
-          name: Android-debug-apk
-          path: output/PiliNara_android_*_debug.apk
+          name: PiliWave-Android-debug-apk
+          path: output/PiliWave_android_*_debug.apk
 
   win_x64_debug:
     if: ${{ inputs.build_win_x64 }}
