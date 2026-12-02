@@ -304,7 +304,9 @@ class MyApp extends StatelessWidget {
   Widget build(BuildContext context) {
     final (light, dark) = getAllTheme();
     return GetMaterialApp(
-      title: Platform.isAndroid ? 'PiliWave' : Constants.appName,
+      title: Platform.isAndroid
+          ? Constants.androidAppName
+          : Constants.appName,
       theme: light,
       darkTheme: dark,
       themeMode: ThemeUtils.themeMode = Pref.themeMode,

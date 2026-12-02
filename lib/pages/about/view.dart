@@ -115,7 +115,9 @@ class _AboutPageState extends State<AboutPage> {
           ),
           ListTile(
             title: Text(
-              Constants.appName,
+              Platform.isAndroid
+                  ? Constants.androidAppName
+                  : Constants.appName,
               textAlign: TextAlign.center,
               style: theme.textTheme.titleMedium!.copyWith(height: 2),
             ),
