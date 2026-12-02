@@ -1,5 +1,6 @@
 import 'package:PiliPlus/http/browser_ua.dart';
 import 'package:PiliPlus/http/constants.dart';
+import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/video.dart';
 import 'package:PiliPlus/models/common/video/cdn_type.dart';
 import 'package:PiliPlus/models/common/video/base_quality.dart';
@@ -7,6 +8,7 @@ import 'package:PiliPlus/models/common/video/video_type.dart';
 import 'package:PiliPlus/models/video/play/url.dart';
 import 'package:PiliPlus/pages/setting/widgets/cdn_node_dialog.dart';
 import 'package:PiliPlus/utils/cdn_node_store.dart';
+import 'package:PiliPlus/utils/request_failure_formatter.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
@@ -18,6 +20,15 @@ import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 
 sealed class CdnSelectResult {
   const CdnSelectResult();
+}
+
+final class CdnSpeedTestException implements Exception {
+  const CdnSpeedTestException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
 }
 
 final class CdnBuiltinResult extends CdnSelectResult {
@@ -89,8 +100,11 @@ class CdnSpeedTester {
       tryLook: false,
       videoType: VideoType.ugc,
     );
+    if (result case Error(:final errMsg)) {
+      throw CdnSpeedTestException(errMsg ?? '无法获取视频流');
+    }
     final item = result.dataOrNull?.dash?.video?.first;
-    if (item == null) throw Exception('无法获取视频流');
+    if (item == null) throw const CdnSpeedTestException('无法获取视频流');
     return sample = item;
   }
 
@@ -156,12 +170,10 @@ class CdnSpeedTester {
   }
 
   String _describeError(DioException error) {
-    final statusCode = error.response?.statusCode;
-    if (statusCode != null && 400 <= statusCode && statusCode < 500) {
-      return '此视频可能无法替换为该CDN';
-    }
-    final message = error.toString();
-    return message.isEmpty ? '测速失败' : message;
+    return formatSanitizedRequestFailure(
+      statusCode: error.response?.statusCode,
+      uri: error.requestOptions.uri,
+    );
   }
 
   void dispose() {
@@ -332,8 +344,13 @@ class _CdnSelectDialogState extends State<CdnSelectDialog> {
         if (!mounted) return;
         _speedResults[service.index].value = result;
       }
-    } catch (e) {
-      if (kDebugMode) debugPrint('CDN speed test failed: $e');
+    } on CdnSpeedTestException catch (e) {
+      if (!mounted) return;
+      for (final result in _speedResults) {
+        result.value = e.message;
+      }
+    } catch (_) {
+      if (kDebugMode) debugPrint('CDN speed test failed');
     }
   }
 
@@ -403,7 +420,7 @@ class _CdnSelectDialogState extends State<CdnSelectDialog> {
                         valueListenable: _speedResults[service.index],
                         builder: (context, value, _) => Text(
                           value ?? '测速中',
-                          maxLines: 1,
+                          maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                         ),
                       )

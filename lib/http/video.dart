@@ -27,6 +27,7 @@ import 'package:PiliPlus/models_new/video/video_note_list/data.dart';
 import 'package:PiliPlus/models_new/video/video_play_info/data.dart';
 import 'package:PiliPlus/models_new/video/video_relation/data.dart';
 import 'package:PiliPlus/models_new/video/video_shot/data.dart';
+import 'package:PiliPlus/services/logger.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/app_sign.dart';
 import 'package:PiliPlus/utils/extension/string_ext.dart';
@@ -34,6 +35,7 @@ import 'package:PiliPlus/utils/global_data.dart';
 import 'package:PiliPlus/utils/id_utils.dart';
 import 'package:PiliPlus/utils/recommend_filter.dart';
 import 'package:PiliPlus/utils/request_utils.dart';
+import 'package:PiliPlus/utils/request_failure_formatter.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/subtitle_utils.dart';
@@ -303,6 +305,16 @@ abstract final class VideoHttp {
         fallback ? videoType.fallbackApi : videoType.api,
         queryParameters: params,
       );
+
+      final statusCode = res.statusCode;
+      if (statusCode == null || statusCode < 200 || statusCode >= 300) {
+        final detail = formatSanitizedRequestFailure(
+          statusCode: statusCode,
+          uri: res.requestOptions.uri,
+        );
+        logger.e(detail);
+        return Error(detail);
+      }
 
       if (res.data['code'] == 0) {
         late PlayUrlModel data;

@@ -79,7 +79,9 @@ class _CdnNodeDialogState extends State<CdnNodeDialog> {
       final sample = await tester.getSample();
       final url = VideoUtils.getCdnUrl(sample.playUrls, customHost: host);
       result = await tester.measure(url);
-    } catch (e) {
+    } on CdnSpeedTestException catch (e) {
+      result = e.message;
+    } catch (_) {
       result = '测速失败';
     }
     if (mounted) {
