@@ -314,11 +314,12 @@ final class BtrProxyService {
           contentRange.total != totalLength) {
         throw const HttpException('Upstream returned the wrong Content-Range');
       }
-      return _readExact(
+      final bytes = await _readExact(
         response,
         expectedLength: piece.length,
         generation: generation,
       );
+      return bytes;
     } finally {
       _upstreamClients.remove(result.client);
       result.client.close(force: true);

@@ -8,20 +8,25 @@ void main() {
   late HttpServer origin;
   late BtrProxyService proxy;
   late Uint8List source;
+  late List<String> requestedRanges;
   var ignoreRanges = false;
+  var delayedRangeChunks = false;
   var wrongContentRange = false;
   var wrongLength = false;
   var slowPassthrough = false;
 
   setUp(() async {
     ignoreRanges = false;
+    delayedRangeChunks = false;
     wrongContentRange = false;
     wrongLength = false;
     slowPassthrough = false;
     source = Uint8List.fromList(List<int>.generate(2 * 1024 * 1024, (i) => i % 251));
+    requestedRanges = <String>[];
     origin = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     origin.listen((request) async {
       final range = request.headers.value(HttpHeaders.rangeHeader);
+      if (range != null) requestedRanges.add(range);
       if (ignoreRanges || range == null) {
         request.response
           ..statusCode = HttpStatus.ok
@@ -55,12 +60,24 @@ void main() {
           )
           ..contentLength = wrongLength && end > start && !isOriginalFallbackRange
               ? end - start
-              : end - start + 1
-          ..add(
-            wrongLength && end > start && !isOriginalFallbackRange
-                ? source.sublist(start, end)
-                : source.sublist(start, end + 1),
-          );
+              : end - start + 1;
+        final bytes = wrongLength && end > start && !isOriginalFallbackRange
+            ? source.sublist(start, end)
+            : source.sublist(start, end + 1);
+        if (delayedRangeChunks && end > start) {
+          await request.response.flush();
+          for (var offset = 0; offset < bytes.length; offset += 64 * 1024) {
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+            request.response.add(
+              bytes.sublist(
+                offset,
+                (offset + 64 * 1024).clamp(0, bytes.length).toInt(),
+              ),
+            );
+          }
+        } else {
+          request.response.add(bytes);
+        }
       }
       await request.response.close();
     });
@@ -85,6 +102,34 @@ void main() {
     final bytes = await response.fold<List<int>>(<int>[], (all, chunk) => all..addAll(chunk));
     expect(response.statusCode, HttpStatus.partialContent);
     expect(bytes, source.sublist(123, 1500124));
+    client.close(force: true);
+  });
+
+  test('keeps ranged clients alive while delayed bodies are consumed', () async {
+    delayedRangeChunks = true;
+    final url = proxy.proxyUrl(
+      'http://127.0.0.1:${origin.port}/media',
+      concurrency: 4,
+    );
+    final client = HttpClient();
+    final request = await client.getUrl(Uri.parse(url));
+    request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-1500000');
+    final response = await request.close();
+    final bytes = await response.fold<List<int>>(
+      <int>[],
+      (all, chunk) => all..addAll(chunk),
+    );
+    expect(response.statusCode, HttpStatus.partialContent);
+    expect(bytes, source.sublist(0, 1500001));
+    expect(
+      requestedRanges,
+      unorderedEquals(<String>[
+        'bytes=0-0',
+        'bytes=0-524287',
+        'bytes=524288-1048575',
+        'bytes=1048576-1500000',
+      ]),
+    );
     client.close(force: true);
   });
 
