@@ -1071,8 +1071,6 @@ class VideoDetailController extends GetxController
             plPlayerController.manualPauseGeneration) {
       await plPlayerController.pause(isInterrupt: true);
     }
-    _startAdaptiveCdnMonitor();
-
     // 检查 controller 是否已关闭，如果已关闭则跳过后续的资源加载操作
     // （播放信息、弹幕趋势、SponsorBlock 等），避免已销毁的 controller
     // 触发不必要的异步操作和 UI 更新
@@ -1082,6 +1080,7 @@ class VideoDetailController extends GetxController
       }
       return;
     }
+    _startAdaptiveCdnMonitor();
 
     if (plPlayerController.enableBlock) {
       initSkip();
