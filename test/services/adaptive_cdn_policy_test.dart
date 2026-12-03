@@ -6,14 +6,6 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   test('candidate expansion uses the reference host order and signatures', () {
-    final previousService = VideoUtils.cdnService;
-    final previousCustom = VideoUtils.customCDNUrl;
-    addTearDown(() {
-      VideoUtils.cdnService = previousService;
-      VideoUtils.customCDNUrl = previousCustom;
-    });
-    VideoUtils.cdnService = CDNService.cosb;
-    VideoUtils.customCDNUrl = 'not-from-playurl.example';
     const primary =
         'https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/video.m4s?token=a%2Fb&expires=1';
     const backup =
@@ -54,22 +46,26 @@ void main() {
   });
 
   test('preferBackup is opt-in and manual selection is unchanged by default', () {
-    final previousService = VideoUtils.cdnService;
-    final previousCustom = VideoUtils.customCDNUrl;
-    addTearDown(() {
-      VideoUtils.cdnService = previousService;
-      VideoUtils.customCDNUrl = previousCustom;
-    });
-    VideoUtils.cdnService = CDNService.backupUrl;
-    VideoUtils.customCDNUrl = null;
     const primary =
         'https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/video.m4s?token=primary%2Fsig';
     const backup =
         'https://upos-sz-mirrorhw.bilivideo.com/upgcxcode/video.m4s?token=backup%2Fsig';
 
-    expect(VideoUtils.getCdnUrl(const [primary, backup]), primary);
     expect(
-      VideoUtils.getCdnUrl(const [primary, backup], preferBackup: true),
+      VideoUtils.getCdnUrl(
+        const [primary, backup],
+        defaultCDNService: CDNService.backupUrl,
+        applyCustomCDN: false,
+      ),
+      primary,
+    );
+    expect(
+      VideoUtils.getCdnUrl(
+        const [primary, backup],
+        defaultCDNService: CDNService.backupUrl,
+        applyCustomCDN: false,
+        preferBackup: true,
+      ),
       backup,
     );
   });

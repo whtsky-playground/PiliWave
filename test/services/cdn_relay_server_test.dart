@@ -94,12 +94,10 @@ void main() {
         upstream.listen((request) async {
           final response = request.response
             ..statusCode = HttpStatus.partialContent
-            ..contentLength = 32
+            ..contentLength = 8
             ..headers.set(HttpHeaders.contentRangeHeader, 'bytes 0-31/32');
           response.add(List<int>.generate(8, (index) => index));
-          await response.flush();
-          final socket = await response.detachSocket();
-          socket.destroy();
+          await response.close();
         });
         final recovery = Completer<(CdnRelayTrack, int, String)>();
         final session = await relay.createSession(
@@ -117,9 +115,7 @@ void main() {
         addTearDown(() => client.close(force: true));
 
         final response = await _range(client, session.videoUrl, 'bytes=0-31');
-        try {
-          await _bytes(response);
-        } catch (_) {}
+        expect(await _bytes(response), List<int>.generate(8, (index) => index));
         final result = await recovery.future.timeout(
           const Duration(seconds: 2),
         );
