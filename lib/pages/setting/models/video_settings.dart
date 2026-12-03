@@ -32,6 +32,14 @@ List<SettingsModel> get videoSettings => [
       defaultVal: false,
     ),
   const SwitchModel(
+    title: '自适应 CDN',
+    subtitle: '在线点播缓冲持续停滞时，在多个 CDN 节点间切换',
+    leading: Icon(Icons.swap_horiz_rounded),
+    setKey: SettingBoxKey.adaptiveCdnEnabled,
+    defaultVal: false,
+    needReboot: true,
+  ),
+  const SwitchModel(
     title: '开启硬解',
     subtitle: '以较低功耗播放视频，若异常卡死请关闭',
     leading: Icon(Icons.flash_on_outlined),
@@ -63,34 +71,37 @@ List<SettingsModel> get videoSettings => [
       ),
     ),
   ),
-  NormalModel(
-    title: 'CDN 设置',
-    leading: const Icon(MdiIcons.cloudPlusOutline),
-    getSubtitle: () =>
-        '当前使用：${VideoUtils.effectiveCdnDesc()}，部分 CDN 可能失效，如无法播放请尝试切换',
-    onTap: _showCDNDialog,
-  ),
+  if (!Pref.adaptiveCdnEnabled)
+    NormalModel(
+      title: 'CDN 设置',
+      leading: const Icon(MdiIcons.cloudPlusOutline),
+      getSubtitle: () =>
+          '当前使用：${VideoUtils.effectiveCdnDesc()}，部分 CDN 可能失效，如无法播放请尝试切换',
+      onTap: _showCDNDialog,
+    ),
   NormalModel(
     title: '直播 CDN 设置',
     leading: const Icon(MdiIcons.cloudPlusOutline),
     getSubtitle: () => '当前使用：${Pref.liveCdnUrl ?? "默认"}',
     onTap: _showLiveCDNDialog,
   ),
-  const SwitchModel(
-    title: 'CDN 测速',
-    leading: Icon(Icons.speed),
-    subtitle: '测速通过模拟加载视频实现，注意流量消耗，结果仅供参考',
-    setKey: SettingBoxKey.cdnSpeedTest,
-    defaultVal: true,
-  ),
-  SwitchModel(
-    title: '音频不跟随 CDN 设置',
-    subtitle: '直接采用备用 URL，可解决部分视频无声',
-    leading: const Icon(MdiIcons.musicNotePlus),
-    setKey: SettingBoxKey.disableAudioCDN,
-    defaultVal: false,
-    onChanged: (value) => VideoUtils.disableAudioCDN = value,
-  ),
+  if (!Pref.adaptiveCdnEnabled) ...[
+    const SwitchModel(
+      title: 'CDN 测速',
+      leading: Icon(Icons.speed),
+      subtitle: '测速通过模拟加载视频实现，注意流量消耗，结果仅供参考',
+      setKey: SettingBoxKey.cdnSpeedTest,
+      defaultVal: true,
+    ),
+    SwitchModel(
+      title: '音频不跟随 CDN 设置',
+      subtitle: '直接采用备用 URL，可解决部分视频无声',
+      leading: const Icon(MdiIcons.musicNotePlus),
+      setKey: SettingBoxKey.disableAudioCDN,
+      defaultVal: false,
+      onChanged: (value) => VideoUtils.disableAudioCDN = value,
+    ),
+  ],
   if (Platform.isAndroid || Platform.isIOS)
     NormalModel(
       title: '半屏默认画质',

@@ -1848,4 +1848,7 @@ abstract final class Pref {
 
   static bool get btrEnabled =>
       _setting.get(SettingBoxKey.btrEnabled, defaultValue: false);
+
+  static bool get adaptiveCdnEnabled =>
+      _setting.get(SettingBoxKey.adaptiveCdnEnabled, defaultValue: false);
 }

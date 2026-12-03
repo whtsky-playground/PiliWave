@@ -60,10 +60,13 @@ import 'package:PiliPlus/plugin/pl_player/models/data_source.dart';
 import 'package:PiliPlus/plugin/pl_player/models/heart_beat_type.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
 import 'package:PiliPlus/services/btr_proxy/btr_proxy_service.dart';
+import 'package:PiliPlus/services/cdn_relay_server.dart';
+import 'package:PiliPlus/services/cdn_score_service.dart';
 import 'package:PiliPlus/services/download/download_library_service.dart';
 import 'package:PiliPlus/services/download/download_service.dart';
 import 'package:PiliPlus/services/pip_overlay_service.dart';
 import 'package:PiliPlus/utils/accounts.dart';
+import 'package:PiliPlus/utils/adaptive_cdn.dart';
 import 'package:PiliPlus/utils/connectivity_utils.dart';
 import 'package:PiliPlus/utils/danmaku_density_trend.dart';
 import 'package:PiliPlus/utils/extension/context_ext.dart';
@@ -181,6 +184,22 @@ class VideoDetailController extends GetxController
   late VideoItem firstVideo;
   String? videoUrl;
   String? audioUrl;
+  List<String> _videoCdnCandidates = const [];
+  List<String> _audioCdnCandidates = const [];
+  CdnRelaySession? _cdnRelaySession;
+  Timer? _cdnHealthTimer;
+  StreamSubscription<bool>? _cdnBufferingSubscription;
+  DateTime? _lowBufferSince;
+  Duration _lowBufferStart = Duration.zero;
+  Duration _lowBufferPosition = Duration.zero;
+  Duration _lastCdnPosition = Duration.zero;
+  bool _switchingCdn = false;
+  bool _adaptiveCdnFailedOpen = false;
+  final AdaptiveCdnRecoveryGuard _adaptiveCdnRecovery =
+      AdaptiveCdnRecoveryGuard();
+  DateTime? _openFragmentStall;
+  final List<DateTime> _fragmentStallStarts = [];
+  final List<Duration> _fragmentStallDurations = [];
   Duration? defaultST;
   Duration? playedTime;
   String playedTimePos(bool hasParams) {
@@ -965,16 +984,19 @@ class VideoDetailController extends GetxController
       ..buffered.value = 0;
 
     firstVideo = findVideoByQa(currentVideoQa.code, setCodecs: true);
-    videoUrl = VideoUtils.getCdnUrl(firstVideo.playUrls);
 
     /// 根据currentAudioQa 重新设置audioUrl
+    AudioItem? firstAudio;
     if (currentAudioQa != null) {
-      final firstAudio = data.dash!.audio!.firstWhere(
+      firstAudio = data.dash!.audio!.firstWhere(
         (i) => i.id == currentAudioQa!.code,
         orElse: () => data.dash!.audio!.first,
       );
-      audioUrl = VideoUtils.getCdnUrl(firstAudio.playUrls, isAudio: true);
     }
+    _configureAdaptiveCdnSources(
+      videoUrls: firstVideo.playUrls,
+      audioUrls: firstAudio?.playUrls,
+    );
 
     playerInit();
   }
@@ -995,6 +1017,7 @@ class VideoDetailController extends GetxController
   Future<void> playerInit({
     bool? autoplay,
     bool autoFullScreenFlag = false,
+    int? expectedManualPauseGeneration,
   }) async {
     // 如果播放器单例已被外部销毁（例如在二级页面关闭了小窗），重新获取一个新实例
     if (plPlayerController.videoPlayerController == null) {
@@ -1040,8 +1063,15 @@ class VideoDetailController extends GetxController
       height: firstVideo.height,
       volume: volume,
       autoFullScreenFlag: autoFullScreenFlag,
+      expectedManualPauseGeneration: expectedManualPauseGeneration,
       rotate: _rotate,
     );
+    if (expectedManualPauseGeneration != null &&
+        expectedManualPauseGeneration !=
+            plPlayerController.manualPauseGeneration) {
+      await plPlayerController.pause(isInterrupt: true);
+    }
+    _startAdaptiveCdnMonitor();
 
     // 检查 controller 是否已关闭，如果已关闭则跳过后续的资源加载操作
     // （播放信息、弹幕趋势、SponsorBlock 等），避免已销毁的 controller
@@ -1085,29 +1115,350 @@ class VideoDetailController extends GetxController
       _btrContext = context;
       _btrBypassForContext = false;
     }
-    if (!Platform.isAndroid || !Pref.btrEnabled || _btrBypassForContext) {
-      return direct;
-    }
-    final video = videoUrl!;
-    if (!video.startsWith('http://') && !video.startsWith('https://')) {
-      return direct;
-    }
-    try {
-      await BtrProxyService.instance.ensureStarted();
-      final audio = audioUrl;
-      return NetworkSource(
-        videoSource: BtrProxyService.instance.proxyUrl(video),
-        audioSource: audio != null &&
-                (audio.startsWith('http://') || audio.startsWith('https://'))
-            ? BtrProxyService.instance.proxyUrl(audio, concurrency: 2)
-            : audio,
-      );
-    } catch (error) {
-      if (kDebugMode) {
-        debugPrint('BTR setup failed, using direct playback: $error');
+    final mode = AdaptiveCdnPolicy.playbackMode(
+      adaptiveEnabled: Pref.adaptiveCdnEnabled,
+      candidateCount: _videoCdnCandidates.length,
+      adaptiveFailedOpen: _adaptiveCdnFailedOpen,
+      btrEnabled: Pref.btrEnabled && !_btrBypassForContext,
+      btrSupported: Platform.isAndroid,
+    );
+    await _disposeAdaptiveCdnRelay();
+    if (mode == AdaptiveCdnPlaybackMode.btr) {
+      final video = videoUrl!;
+      if (video.startsWith('http://') || video.startsWith('https://')) {
+        try {
+          await BtrProxyService.instance.ensureStarted();
+          final audio = audioUrl;
+          return NetworkSource(
+            videoSource: BtrProxyService.instance.proxyUrl(video),
+            audioSource: audio != null &&
+                    (audio.startsWith('http://') ||
+                        audio.startsWith('https://'))
+                ? BtrProxyService.instance.proxyUrl(audio, concurrency: 2)
+                : audio,
+          );
+        } catch (error) {
+          if (kDebugMode) {
+            debugPrint('BTR setup failed, using direct playback: $error');
+          }
+          return direct;
+        }
       }
       return direct;
     }
+
+    if (mode != AdaptiveCdnPlaybackMode.adaptive) {
+      return direct;
+    }
+    final route = await AdaptiveCdnPlaybackRoute.failOpen(
+      directVideoUrl: videoUrl!,
+      directAudioUrl: audioUrl,
+      createRelay: () => CdnRelayServer.shared.createSession(
+        videoCandidates: _videoCdnCandidates,
+        videoIndex: _videoCdnCandidates.indexOf(videoUrl!),
+        audioCandidates: _audioCdnCandidates,
+        audioIndex: audioUrl == null
+            ? 0
+            : _audioCdnCandidates.indexOf(audioUrl!),
+        cooldown: AdaptiveCdnPolicy.failedHostCooldown,
+        maxSwitches: _videoCdnCandidates.length - 1,
+        maxAudioSwitches: _audioCdnCandidates.isEmpty
+            ? 0
+            : _audioCdnCandidates.length - 1,
+        onSwitch: _onAdaptiveCdnSwitch,
+        onRecoveryRequired: _onAdaptiveCdnRecoveryRequired,
+        onLog: kDebugMode ? debugPrint : null,
+      ),
+    );
+    _cdnRelaySession = route.relay;
+    return NetworkSource(
+      videoSource: route.videoUrl,
+      audioSource: route.audioUrl,
+    );
+  }
+
+  void _configureAdaptiveCdnSources({
+    required Iterable<String> videoUrls,
+    Iterable<String>? audioUrls,
+  }) {
+    _adaptiveCdnFailedOpen = false;
+    if (!Pref.adaptiveCdnEnabled) {
+      _videoCdnCandidates = const [];
+      _audioCdnCandidates = const [];
+      videoUrl = VideoUtils.getCdnUrl(videoUrls);
+      audioUrl = audioUrls == null
+          ? ''
+          : VideoUtils.getCdnUrl(audioUrls, isAudio: true);
+      return;
+    }
+    _videoCdnCandidates = CdnScoreService.rankCandidates(
+      AdaptiveCdnPolicy.candidates(videoUrls),
+    );
+    _audioCdnCandidates = audioUrls == null
+        ? const []
+        : CdnScoreService.rankCandidates(
+            AdaptiveCdnPolicy.candidates(audioUrls, isAudio: true),
+          );
+    if (_videoCdnCandidates.isEmpty) {
+      videoUrl = VideoUtils.getCdnUrl(videoUrls);
+      audioUrl = audioUrls == null
+          ? ''
+          : VideoUtils.getCdnUrl(audioUrls, isAudio: true);
+      return;
+    }
+    final relay = _cdnRelaySession;
+    if (relay != null &&
+        _videoCdnCandidates.contains(relay.currentVideoSource)) {
+      final relayVideoIndex = _videoCdnCandidates.indexOf(
+        relay.currentVideoSource,
+      );
+      final relayAudioIndex = relay.currentAudioSource == null
+          ? 0
+          : _audioCdnCandidates.indexOf(relay.currentAudioSource!);
+      relay.updateSources(
+        videoCandidates: _videoCdnCandidates,
+        videoIndex: relayVideoIndex,
+        audioCandidates: _audioCdnCandidates,
+        audioIndex: relayAudioIndex < 0 ? 0 : relayAudioIndex,
+      );
+      videoUrl = relay.currentVideoSource;
+      audioUrl = relay.currentAudioSource ?? '';
+      return;
+    }
+    videoUrl = _firstAvailableCdn(_videoCdnCandidates);
+    audioUrl = _audioCdnCandidates.isEmpty
+        ? ''
+        : _firstAvailableCdn(_audioCdnCandidates);
+  }
+
+  String _firstAvailableCdn(List<String> candidates) =>
+      candidates.firstWhere(
+        (url) => !VideoUtils.isCdnCoolingDown(url),
+        orElse: () => candidates.first,
+      );
+
+  void _onAdaptiveCdnSwitch(
+    CdnRelayTrack track,
+    String _failedUrl,
+    String nextUrl,
+  ) {
+    if (track == CdnRelayTrack.video) {
+      videoUrl = nextUrl;
+      _resetLowBufferWatch(DateTime.now());
+    } else {
+      audioUrl = nextUrl;
+    }
+  }
+
+  void _onAdaptiveCdnRecoveryRequired(
+    CdnRelayTrack _track,
+    int _offset,
+    String reason,
+  ) {
+    final relay = _cdnRelaySession;
+    if (relay == null || isClosed || !_adaptiveCdnRecovery.tryStart()) return;
+    final position =
+        plPlayerController.videoPlayerController?.state.position ??
+        Duration.zero;
+    final wasPlaying = plPlayerController.playerStatus.isPlaying;
+    final pauseGeneration = plPlayerController.manualPauseGeneration;
+    final context = '$bvid:${cid.value}';
+    unawaited(
+      _recoverAdaptiveCdnPlayback(
+        relay: relay,
+        position: position,
+        wasPlaying: wasPlaying,
+        pauseGeneration: pauseGeneration,
+        context: context,
+        reason: reason,
+      ),
+    );
+  }
+
+  Future<void> _recoverAdaptiveCdnPlayback({
+    required CdnRelaySession relay,
+    required Duration position,
+    required bool wasPlaying,
+    required int pauseGeneration,
+    required String context,
+    required String reason,
+  }) async {
+    try {
+      if (isClosed || !identical(_cdnRelaySession, relay)) return;
+      _adaptiveCdnFailedOpen = true;
+      playedTime = position;
+      await _disposeAdaptiveCdnRelay();
+      if (isClosed || context != '$bvid:${cid.value}') return;
+      final autoplay = AdaptiveCdnRecoveryGuard.shouldAutoplay(
+        wasPlaying: wasPlaying,
+        startPauseGeneration: pauseGeneration,
+        currentPauseGeneration: plPlayerController.manualPauseGeneration,
+      );
+      if (kDebugMode) {
+        debugPrint(
+          'Adaptive CDN relay recovery ($reason); reopening direct playback',
+        );
+      }
+      await playerInit(
+        autoplay: autoplay,
+        expectedManualPauseGeneration: pauseGeneration,
+      );
+    } finally {
+      _adaptiveCdnRecovery.finish();
+    }
+  }
+
+  void _startAdaptiveCdnMonitor() {
+    _cdnHealthTimer?.cancel();
+    unawaited(_cdnBufferingSubscription?.cancel());
+    _cdnBufferingSubscription = null;
+    _resetAdaptiveCdnHealth();
+    final player = plPlayerController.videoPlayerController;
+    if (_cdnRelaySession == null || player == null || isFileSource) return;
+    _cdnBufferingSubscription = player.stream.buffering.listen(
+      _onAdaptiveCdnBuffering,
+    );
+    _cdnHealthTimer = Timer.periodic(
+      const Duration(seconds: 1),
+      (_) => _checkAdaptiveCdnHealth(),
+    );
+  }
+
+  void _checkAdaptiveCdnHealth() {
+    final relay = _cdnRelaySession;
+    final player = plPlayerController.videoPlayerController;
+    if (relay == null || player == null || _switchingCdn || isClosed) return;
+    final playing = plPlayerController.playerStatus.isPlaying &&
+        !plPlayerController.processing;
+    relay.setPlaybackPaused(!playing);
+    final now = DateTime.now();
+    final position = player.state.position;
+    final buffered = player.state.buffer;
+    final positionDelta = position - _lastCdnPosition;
+    if (positionDelta.inMilliseconds.abs() > 3000) {
+      _resetAdaptiveCdnHealth();
+      _lastCdnPosition = position;
+      return;
+    }
+    _lastCdnPosition = position;
+    if (!playing || _nearMediaEnd(position)) {
+      _resetLowBufferWatch(now);
+      return;
+    }
+
+    if (AdaptiveCdnPolicy.shouldSwitchForFragmentedStalls(
+      stallStarts: _fragmentStallStarts,
+      stallDurations: _fragmentStallDurations,
+      now: now,
+    )) {
+      _resetFragmentStalls();
+      unawaited(_switchAdaptiveCdn('fragmented-stall'));
+      return;
+    }
+
+    final forwardBuffer = buffered > position
+        ? buffered - position
+        : Duration.zero;
+    if (forwardBuffer > AdaptiveCdnPolicy.refillThreshold) {
+      _resetLowBufferWatch(now, forwardBuffer: forwardBuffer);
+      return;
+    }
+    _lowBufferSince ??= now;
+    if (_lowBufferSince == now) {
+      _lowBufferStart = forwardBuffer;
+      _lowBufferPosition = position;
+      return;
+    }
+    final observedFor = now.difference(_lowBufferSince!);
+    if (AdaptiveCdnPolicy.shouldSwitchForStalledBuffer(
+      forwardBuffer: forwardBuffer,
+      observedFor: observedFor,
+      bufferGrowth: forwardBuffer - _lowBufferStart,
+      playbackProgress: position - _lowBufferPosition,
+    )) {
+      unawaited(_switchAdaptiveCdn('buffer-growth'));
+    } else if (observedFor >= AdaptiveCdnPolicy.observationWindow) {
+      _resetLowBufferWatch(now, forwardBuffer: forwardBuffer);
+    }
+  }
+
+  bool _nearMediaEnd(Duration position) {
+    final duration = plPlayerController.videoPlayerController?.state.duration;
+    return duration != null &&
+        duration > Duration.zero &&
+        duration - position <= const Duration(seconds: 5);
+  }
+
+  void _onAdaptiveCdnBuffering(bool buffering) {
+    final now = DateTime.now();
+    if (!buffering) {
+      final start = _openFragmentStall;
+      if (start != null) {
+        _openFragmentStall = null;
+        _fragmentStallDurations.add(now.difference(start));
+      }
+      return;
+    }
+    if (_cdnRelaySession == null ||
+        _switchingCdn ||
+        !plPlayerController.playerStatus.isPlaying ||
+        _nearMediaEnd(
+          plPlayerController.videoPlayerController?.state.position ??
+              Duration.zero,
+        )) {
+      return;
+    }
+    _openFragmentStall = now;
+    _fragmentStallStarts.add(now);
+  }
+
+  Future<void> _switchAdaptiveCdn(String reason) async {
+    final relay = _cdnRelaySession;
+    if (relay == null || _switchingCdn) return;
+    _switchingCdn = true;
+    try {
+      await relay.switchVideo(expectedUrl: videoUrl, reason: reason);
+      _resetLowBufferWatch(DateTime.now());
+    } finally {
+      _switchingCdn = false;
+    }
+  }
+
+  void _resetLowBufferWatch(
+    DateTime now, {
+    Duration forwardBuffer = Duration.zero,
+  }) {
+    _lowBufferSince = forwardBuffer <= AdaptiveCdnPolicy.refillThreshold
+        ? now
+        : null;
+    _lowBufferStart = forwardBuffer;
+    _lowBufferPosition =
+        plPlayerController.videoPlayerController?.state.position ??
+            Duration.zero;
+  }
+
+  void _resetFragmentStalls() {
+    _fragmentStallStarts.clear();
+    _fragmentStallDurations.clear();
+    _openFragmentStall = null;
+  }
+
+  void _resetAdaptiveCdnHealth() {
+    _resetFragmentStalls();
+    final player = plPlayerController.videoPlayerController;
+    final position = player?.state.position ?? Duration.zero;
+    final buffered = player?.state.buffer ?? Duration.zero;
+    _lastCdnPosition = position;
+    _resetLowBufferWatch(
+      DateTime.now(),
+      forwardBuffer: buffered > position ? buffered - position : Duration.zero,
+    );
+  }
+
+  Future<void> _disposeAdaptiveCdnRelay() async {
+    final relay = _cdnRelaySession;
+    _cdnRelaySession = null;
+    await relay?.dispose();
   }
 
   bool isQuerying = false;
@@ -1271,6 +1622,8 @@ class VideoDetailController extends GetxController
         if (data.durl case final durl?) {
           // it will cause all files to be opened simultaneously
           if (durl.length > 1) {
+            _videoCdnCandidates = const [];
+            _audioCdnCandidates = const [];
             // TODO: refa
             final sb = StringBuffer('edl://!no_chapters;');
             for (var i in durl) {
@@ -1279,7 +1632,9 @@ class VideoDetailController extends GetxController
             }
             videoUrl = sb.toString();
           } else {
-            videoUrl = VideoUtils.getCdnUrl(durl.single.playUrls);
+            _configureAdaptiveCdnSources(
+              videoUrls: durl.single.playUrls,
+            );
           }
 
           audioUrl = '';
@@ -1338,7 +1693,6 @@ class VideoDetailController extends GetxController
       currentDecodeFormats = targetDecode;
       currentVideoQa.value = VideoQuality.fromCode(targetQuality);
       _setVideoHeight();
-      videoUrl = VideoUtils.getCdnUrl(firstVideo.playUrls);
 
       AudioItem? firstAudio;
       final audioList = dash.audio;
@@ -1347,11 +1701,12 @@ class VideoDetailController extends GetxController
           audioList,
           plPlayerController.cacheAudioQa,
         );
-        audioUrl = VideoUtils.getCdnUrl(firstAudio.playUrls, isAudio: true);
         currentAudioQa = AudioQuality.fromCode(firstAudio.id);
-      } else {
-        audioUrl = '';
       }
+      _configureAdaptiveCdnSources(
+        videoUrls: firstVideo.playUrls,
+        audioUrls: firstAudio?.playUrls,
+      );
       if (reinitializePlayer) {
         await initPlayerIfNeeded(autoFullScreenFlag);
       } else {
@@ -1869,6 +2224,9 @@ class VideoDetailController extends GetxController
       // 正在进入小窗，保留资源
       return;
     }
+    _cdnHealthTimer?.cancel();
+    unawaited(_cdnBufferingSubscription?.cancel());
+    unawaited(_disposeAdaptiveCdnRelay());
     // 页面 pop 后 GetX 才延迟触发 onClose，此时播放器单例可能已被下层视频页
     // 重新接管（didPopNext -> playerInit 恢复播放）；仅当单例仍持有本页内容时
     // 才暂停，否则会与下层页面的恢复播放竞速
@@ -1898,6 +2256,13 @@ class VideoDetailController extends GetxController
 
   void onReset({bool isStein = false}) {
     if (!isFileSource) BtrProxyService.instance.cancelActive();
+    _cdnHealthTimer?.cancel();
+    unawaited(_cdnBufferingSubscription?.cancel());
+    _cdnBufferingSubscription = null;
+    unawaited(_disposeAdaptiveCdnRelay());
+    _videoCdnCandidates = const [];
+    _audioCdnCandidates = const [];
+    _resetAdaptiveCdnHealth();
     if (isFileSource) {
       cacheLocalProgress();
     }

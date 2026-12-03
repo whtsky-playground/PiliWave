@@ -95,6 +95,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   final Rx<PlayerStatus> _playerStatus = Rx(.paused);
   PlayerStatus get playerStatus => _playerStatus.value;
   set playerStatus(PlayerStatus value) => _playerStatus.value = value;
+  int manualPauseGeneration = 0;
 
   final Rx<DataStatus> dataStatus = Rx(.none);
 
@@ -1040,8 +1041,13 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     VoidCallback? onInit,
     Volume? volume,
     bool autoFullScreenFlag = false,
+    int? expectedManualPauseGeneration,
     int? rotate,
   }) async {
+    if (expectedManualPauseGeneration != null &&
+        expectedManualPauseGeneration != manualPauseGeneration) {
+      autoplay = false;
+    }
     try {
       _processing = true;
       // 换视频/换P：结束长按及倍速锁定，恢复长按前速度。
@@ -1097,7 +1103,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       cancelLongPressTimer();
       if (_videoPlayerController != null &&
           _videoPlayerController!.state.playing) {
-        await pause(notify: false);
+        await pause(notify: false, isInterrupt: true);
       }
 
       if (_playerCount == 0) {
@@ -1681,6 +1687,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
   /// 暂停播放
   Future<void> pause({bool notify = true, bool isInterrupt = false}) async {
+    if (!isInterrupt) manualPauseGeneration += 1;
     await _videoPlayerController?.pause();
     playerStatus = .paused;
 

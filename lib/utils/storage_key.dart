@@ -198,6 +198,7 @@ abstract final class SettingBoxKey {
       wifiOnlyDownloads = 'wifiOnlyDownloads',
       downloadTaskCount = 'downloadTaskCount',
       btrEnabled = 'btrEnabled',
+      adaptiveCdnEnabled = 'adaptiveCdnEnabled',
       imageSavePath = 'imageSavePath',
       followOrderType = 'followOrderType',
       enableImgMenu = 'enableImgMenu',

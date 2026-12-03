@@ -14,6 +14,7 @@ abstract final class VideoUtils {
   static String? customCDNUrl = Pref.customCDNUrl;
   static String? liveCdnUrl = Pref.liveCdnUrl;
   static bool disableAudioCDN = Pref.disableAudioCDN;
+  static final Map<String, DateTime> _cdnCooldownUntil = {};
 
   static const _proxyTf = 'proxy-tf-all-ws.bilivideo.com';
 
@@ -83,6 +84,7 @@ abstract final class VideoUtils {
     String? customHost,
     bool applyCustomCDN = true,
     bool isAudio = false,
+    bool preferBackup = false,
   }) {
     defaultCDNService ??= cdnService;
     customHost ??= applyCustomCDN ? customCDNUrl : null;
@@ -90,18 +92,25 @@ abstract final class VideoUtils {
       customHost = null;
     }
 
+    final candidates = urls.toList(growable: false);
+    if (candidates.isEmpty) return '';
+
     if (customHost == null && defaultCDNService == CDNService.baseUrl) {
-      return urls.first;
+      return candidates.first;
     }
+
+    final orderedUrls = preferBackup && candidates.length > 1
+        ? <String>[...candidates.skip(1), candidates.first]
+        : candidates;
 
     if (defaultCDNService == CDNService.akamai &&
         !(isAudio && disableAudioCDN)) {
       // Akamai URLs have their own signature (e.g. hdnts). Replacing another
       // CDN's host preserves the wrong signature and results in HTTP 403.
       // Keep the API-provided URL intact, including its encoded query string.
-      return urls.firstWhere(
+      return candidates.firstWhere(
         (url) => Uri.tryParse(url)?.host == CDNService.akamai.host,
-        orElse: () => urls.first,
+        orElse: () => candidates.first,
       );
     }
 
@@ -109,7 +118,7 @@ abstract final class VideoUtils {
     String? mcdnUpgcxcode;
 
     String last = '';
-    for (final url in urls) {
+    for (final url in orderedUrls) {
       last = url;
       if (_mirrorRegex.hasMatch(url)) {
         final uri = Uri.parse(url);
@@ -174,9 +183,60 @@ abstract final class VideoUtils {
           ).toString();
   }
 
+  static List<String> getCdnCandidates(
+    Iterable<String> urls, {
+    bool isAudio = false,
+    CDNService? preferredService,
+  }) {
+    final sourceUrls = urls.toList(growable: false);
+    if (sourceUrls.isEmpty) return const [];
+
+    final services = <CDNService>[
+      preferredService ?? cdnService,
+      CDNService.backupUrl,
+      CDNService.baseUrl,
+      ...CDNService.values,
+    ];
+    final candidates = <String>{};
+    for (final service in services) {
+      final candidate = getCdnUrl(
+        sourceUrls,
+        defaultCDNService: service,
+        applyCustomCDN: false,
+        isAudio: isAudio,
+        preferBackup: true,
+      );
+      if (candidate.isNotEmpty) candidates.add(candidate);
+    }
+    return candidates.toList(growable: false);
+  }
+
   static String getLiveCdnUrl(CodecItem e, {int index = 0}) {
     final urlInfo = e.urlInfo.getOrFirst(index);
     return (liveCdnUrl ?? urlInfo.host) + e.baseUrl + urlInfo.extra;
+  }
+
+  static String? cdnHost(String? url) {
+    if (url == null || url.isEmpty) return null;
+    return Uri.tryParse(url)?.host.toLowerCase();
+  }
+
+  static void markCdnFailed(String? url, {Duration? cooldown}) {
+    final host = cdnHost(url);
+    if (host == null || host.isEmpty) return;
+    _cdnCooldownUntil[host] = DateTime.now().add(
+      cooldown ?? const Duration(seconds: 60),
+    );
+  }
+
+  static bool isCdnCoolingDown(String url) {
+    final host = cdnHost(url);
+    if (host == null || host.isEmpty) return false;
+    final until = _cdnCooldownUntil[host];
+    if (until == null) return false;
+    if (DateTime.now().isBefore(until)) return true;
+    _cdnCooldownUntil.remove(host);
+    return false;
   }
 
   static VideoDecodeFormatType selectCodec(
